@@ -28,7 +28,7 @@ file="$work/$unit.rs"
 cp "$src/port/$unit.rs" "$file"
 # The project's own rule on what a unit's file may hold (port/UNITS.md), checked on its text before anything is
 # built, comments and strings included: nothing is parsed, so nothing can hide.
-words='static|unsafe|extern|macro_rules|include|include_str|include_bytes|env|option_env|concat_idents|asm|global_asm|naked_asm|mod|crate|super|std|Fn|FnMut|FnOnce'
+words='static|unsafe|extern|macro_rules|include|include_str|include_bytes|env|option_env|concat_idents|asm|global_asm|naked_asm|mod|crate|super|std|Fn|FnMut|FnOnce|dyn|trait'
 if grep -Ewn "$words" "$file" >&2; then
     echo "build-unit: a unit's file may not hold these words (port/UNITS.md)" >&2
     exit 1
@@ -37,10 +37,16 @@ if grep -n '#' "$file" >&2; then
     echo "build-unit: a unit's file may not hold the character # (port/UNITS.md)" >&2
     exit 1
 fi
-# The text with every byte but letters, digits, « _ », « < », « ' » and « ( » made a blank (comments, line ends,
-# any other blank, any byte of a character beyond ASCII): then neither a type « for<'a> … » nor a type of function
-# pointer « fn(…) » (a named function is « fn name(… »).
-squeezed=$(tr -c "A-Za-z0-9_<'(" ' ' < "$file" | tr -s ' ')
+# No raw string (« r"…" », « br"…" »): the comments are taken out below by a reader of strings that knows no raw one.
+if grep -Eqn "(^|[^A-Za-z0-9_])b?r\"" "$file"; then
+    echo "build-unit: a unit's file may not hold a raw string (port/UNITS.md)" >&2
+    exit 1
+fi
+# The code alone (bee/reference/code.awk: comments and the inside of strings and character literals made blanks),
+# with every byte but letters, digits, « _ », « < », « ' » and « ( » made a blank (line ends, any other blank, any
+# byte of a character beyond ASCII): then neither a type « for<'a> … » nor a type of function pointer « fn(…) » (a
+# named function is « fn name(… »).
+squeezed=$(awk -f "$src/bee/reference/code.awk" "$file" | tr -c "A-Za-z0-9_<'(" ' ' | tr -s ' ')
 if printf '%s\n' "$squeezed" | grep -Eq "(^|[^A-Za-z0-9_])for ?< ?'"; then
     echo "build-unit: a unit's file may not hold a type written « for<'a> … » (port/UNITS.md)" >&2
     exit 1
@@ -49,6 +55,7 @@ if printf '%s\n' "$squeezed" | grep -Eq "(^|[^A-Za-z0-9_])fn ?\("; then
     echo "build-unit: a unit's file may not hold a type of function pointer « fn(…) » (port/UNITS.md)" >&2
     exit 1
 fi
+case "$src$out" in *'"'*|*'\'*) echo "build-unit: the paths given hold a quote or a backslash" >&2; exit 1 ;; esac
 # The Rust: the crate nd; the unit's crate, no_std (core and alloc alone: no file, network, process or thread);
 # the glue's crate, which the linker takes as a library.
 common="--edition 2021 -C panic=abort -C opt-level=2 -C overflow-checks=on -C debug-assertions=off -C codegen-units=1"

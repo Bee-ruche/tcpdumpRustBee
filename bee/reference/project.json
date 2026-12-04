@@ -1,7 +1,7 @@
 {
   "image": "rust",
   "reference": ["upstream", "libpcap", "harness/c", "harness/corpus", "harness/units.txt", "bee/reference"],
-  "skeleton": ["upstream", "libpcap", "harness/c", "harness/rust", "harness/glue", "harness/units.txt", "bee/reference/build-unit", "bee/reference/sources.sh"],
+  "skeleton": ["upstream", "libpcap", "harness/c", "harness/rust", "harness/glue", "harness/units.txt", "bee/reference/build-unit", "bee/reference/sources.sh", "bee/reference/code.awk"],
   "units": {
     "msnlb": {"files": ["port/msnlb.rs"], "blank": ["harness/blank/msnlb.rs"], "cases": 2000, "case_bytes": 32768, "answer_bytes": 32768, "refuses": false},
     "timed": {"files": ["port/timed.rs"], "blank": ["harness/blank/timed.rs"], "cases": 2000, "case_bytes": 32768, "answer_bytes": 32768, "refuses": false},

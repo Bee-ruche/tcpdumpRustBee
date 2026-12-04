@@ -60,7 +60,10 @@ pub struct Nd {
 pub struct Packet<'a> {
     data: &'a [u8],
     base: *const u8,
-    end: *const u8,
+    // Where `base` points, as an address that only grows and saturates (so that no `at` brings it back below where
+    // the dissector was called), and the end of the capture: what print_unknown_data compares, as C compares pointers.
+    addr: usize,
+    end: usize,
 }
 
 /// For a unit's glue only (`harness/glue/`): the `Nd` and the `Packet` of a C call, with the protocol's name set
@@ -77,7 +80,9 @@ pub unsafe fn enter<'a>(ndo: *mut Options, bp: *const u8, name: &'static [u8]) -
     } else {
         std::slice::from_raw_parts(bp, end as usize - bp as usize)
     };
-    (nd, Packet { data, base: bp, end })
+    // (a null bp counts as past the end: nothing is ever read through it)
+    let addr = if bp.is_null() { usize::MAX } else { bp as usize };
+    (nd, Packet { data, base: bp, addr, end: end as usize })
 }
 
 /// For a unit's glue only: the unit returned `Err(Trunc)`; back to tcpdump, which prints ` [|<protocol>]`.
@@ -112,7 +117,7 @@ impl<'a> Packet<'a> {
     /// The packet from `at` on, as C's `bp + at`; empty past the bytes captured.
     pub fn from(&self, at: usize) -> Packet<'a> {
         let data = if at <= self.data.len() { &self.data[at..] } else { &[] };
-        Packet { data, base: self.base.wrapping_add(at), end: self.end }
+        Packet { data, base: self.base.wrapping_add(at), addr: self.addr.saturating_add(at), end: self.end }
     }
     /// `GET_U_1(bp + at)`.
     pub fn u8(&self, at: usize) -> R<u8> {
@@ -369,13 +374,13 @@ impl Nd {
     /// each line starting with `indent`; false (and tcpdump's own message) when `at` is past the bytes captured.
     pub fn print_unknown_data(&mut self, p: &Packet<'_>, at: usize, indent: &str, len: u32) -> bool {
         // C's test is on the pointers: bp + at past the end of the capture (a Packet made past it is empty, but its
-        // base keeps where it points).
-        let cp = (p.base as usize).wrapping_add(at);
-        if p.base.is_null() || cp > p.end as usize {
+        // address keeps where it points; it saturates, so a huge `at` is past the end, never back before the packet).
+        let cp = p.addr.saturating_add(at);
+        if cp > p.end {
             nd_print!(self, "{}Dissector error: print_unknown_data() called with pointer past end of packet", indent);
             return false;
         }
-        let shown = (len as usize).min(p.end as usize - cp);
+        let shown = (len as usize).min(p.end - cp);
         let mut text: Vec<u8> = indent.bytes().filter(|&b| b != 0).collect();
         text.push(0);
         // SAFETY: as in flag; `shown` bytes from `at` are captured, so hex_print reads none past them.
