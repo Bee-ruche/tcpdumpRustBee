@@ -37,6 +37,12 @@ if grep -n '#' "$file" >&2; then
     echo "build-unit: a unit's file may not hold the character # (port/UNITS.md)" >&2
     exit 1
 fi
+# No control byte but a tab and a line's end (code.awk reads the file as one record, and a NUL or its separator would
+# cut it): a control character in a string is written as an escape.
+if tr -d '\t\n\r' < "$file" | grep -q '[[:cntrl:]]'; then
+    echo "build-unit: a unit's file may not hold a control character but a tab and line ends (port/UNITS.md)" >&2
+    exit 1
+fi
 # No raw string (« r"…" », « br"…" »): the comments are taken out below by a reader of strings that knows no raw one.
 if grep -Eqn "(^|[^A-Za-z0-9_])b?r\"" "$file"; then
     echo "build-unit: a unit's file may not hold a raw string (port/UNITS.md)" >&2

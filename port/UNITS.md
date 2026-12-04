@@ -57,7 +57,7 @@ The judge's build (`bee/reference/build-unit`) refuses a file that holds, anywhe
 nothing is parsed, so nothing can hide), any of the words `static` (the lifetime `'static` too), `unsafe`, `extern`,
 `macro_rules`, `include`, `include_str`, `include_bytes`, `env`, `option_env`, `concat_idents`, `asm`, `global_asm`,
 `naked_asm`, `mod`, `crate`, `super`, `std`, `Fn`, `FnMut`, `FnOnce`, `dyn`, `trait`; the character `#`; a raw
-string (`r"…"`); and, in its code (comments and strings aside), a type written `for<'a> …` or a type of function
+string (`r"…"`); a control character but a tab and line ends (write `"\x01"`); and, in its code (comments and strings aside), a type written `for<'a> …` or a type of function
 pointer, `fn(…)` (a named function, `fn name(…)`, is fine). The words are looked for in comments too: keep them out. To print a text that holds one of the words or `#`, escape a character of it in the
 string (`"sta\x74ic"`, `'\x23'`). The unit is a crate of its own, `#![no_std]` with `alloc`, under
 `#![forbid(unsafe_code)]`, compiled with rustc 1.75, edition 2021, `panic=abort`: use nothing newer. So a unit is

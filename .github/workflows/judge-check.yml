@@ -80,7 +80,7 @@ jobs:
       - name: The rules on a unit's file refuse what they say (in the judge's image, without network)
         run: |
           unit=$(grep -v '^#' tip/harness/units.txt | awk 'NF == 4 { print $1; exit }')
-          for rule in word hash for for-comment fnpointer fnpointer-comment dyn raw; do
+          for rule in word hash for for-comment fnpointer fnpointer-comment dyn raw control; do
             rm -rf rules && cp -a tip rules
             case $rule in
               word) printf 'use std::fs;\n' ;;
@@ -91,6 +91,7 @@ jobs:
               fnpointer-comment) printf 'pub type F = fn/*x*/(u8) -> u8;\n' ;;
               dyn) printf 'pub type D = &%s core::any::Any;\n' dyn ;;
               raw) printf 'pub const S: &str = r"\\";\n' ;;
+              control) printf 'pub const S: &str = "a\001b"; pub type T = for<%sx> u8; pub const U: &str = "";\n' "'" ;;
             esac > "rules/port/$unit.rs"
             if docker run --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges --user 65534:65534 \
                  --tmpfs /tmp:rw,size=64m --tmpfs /out:rw,exec,size=1g \
