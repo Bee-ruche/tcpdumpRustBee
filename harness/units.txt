@@ -1,0 +1,19 @@
+# The units: one line each, « unit C-file C-function kind ». A unit is the one external function of an upstream
+# dissector, upstream/<C-file>, written again in Rust in port/<unit>.rs. The kind is the function's C signature,
+# and the Rust function `print` the unit writes (port/UNITS.md):
+#   bp       void f(netdissect_options *, const u_char *bp)             fn print(nd: &mut Nd, p: &Packet) -> R<()>
+#   bp_len   void f(netdissect_options *, const u_char *bp, u_int len)  fn print(nd: &mut Nd, p: &Packet, length: u32) -> R<()>
+#   bp_len_ttl  void f(…, const u_char *bp, u_int len, u_int ttl)       fn print(nd: &mut Nd, p: &Packet, length: u32, ttl: u32) -> R<()>
+# The project's own: the judge's author adds a line (with the unit's glue, blank, reach wrapper and manifest entry).
+msnlb     print-msnlb.c     msnlb_print     bp
+timed     print-timed.c     timed_print     bp
+dtp       print-dtp.c       dtp_print       bp_len
+hsrp      print-hsrp.c      hsrp_print      bp_len
+loopback  print-loopback.c  loopback_print  bp_len
+someip    print-someip.c    someip_print    bp_len
+syslog    print-syslog.c    syslog_print    bp_len
+udld      print-udld.c      udld_print      bp_len
+vqp       print-vqp.c       vqp_print       bp_len
+ripng     print-ripng.c     ripng_print     bp_len
+ssh       print-ssh.c       ssh_print       bp_len
+igrp      print-igrp.c      igrp_print      bp_len

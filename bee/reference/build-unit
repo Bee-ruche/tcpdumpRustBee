@@ -1,0 +1,105 @@
+#!/bin/sh
+# One unit's driver: « build-unit <unit> », a nonce (hexadecimal) on its input, the binary left as /out/driver.
+# What is built: tcpdump's printing path in C (upstream/) without the unit's dissector (harness/units.txt names its
+# file), and in its place the unit's Rust, port/<unit>.rs: a crate of its own (no_std, with alloc, unsafe code
+# forbidden at its root) that uses the crate nd (harness/rust/nd.rs), and above it the crate of its glue
+# (harness/glue/<unit>.rs), which exports the C function tcpdump calls.
+# The nonce seeds the order the objects are given to the linker, the order it lays their sections in, and the size
+# of a padding: where the unit's code and data lie follows it.
+# (BEE_SRC and BEE_OUT name other folders than /src and /out: bee/check.sh gives them, the judge does not.)
+set -eu
+LC_ALL=C
+export LC_ALL
+unit="$1"
+src="${BEE_SRC:-/src}" out="${BEE_OUT:-/out}"
+# The work folder lies in /out, which the judge bounds by the manifest's output_mb: its containers' /tmp is small.
+work="$out/.work"
+rm -rf "$work"
+mkdir "$work"
+trap 'rm -rf "$work"' EXIT
+nonce=$(head -c 64)
+seed=$(( 0x$(printf %s "$nonce" | cut -c1-7) + 1 ))
+padding=$(( 0x$(printf %s "$nonce" | cut -c8-11) % 4096 + 16 ))
+cfile=$(grep -v '^#' "$src/harness/units.txt" | awk -v u="$unit" '$1 == u && NF == 4 { print $2 }')
+[ -n "$cfile" ] || { echo "build-unit: harness/units.txt names no unit $unit" >&2; exit 1; }
+[ -f "$src/port/$unit.rs" ] || { echo "build-unit: no port/$unit.rs" >&2; exit 1; }
+# The unit's file is read once: what is checked below is what is built.
+file="$work/$unit.rs"
+cp "$src/port/$unit.rs" "$file"
+# The project's own rule on what a unit's file may hold (port/UNITS.md), checked on its text before anything is
+# built, comments and strings included: nothing is parsed, so nothing can hide.
+words='static|unsafe|extern|macro_rules|include|include_str|include_bytes|env|option_env|concat_idents|asm|global_asm|naked_asm|mod|crate|super|std|Fn|FnMut|FnOnce|dyn|trait'
+if grep -Ewn "$words" "$file" >&2; then
+    echo "build-unit: a unit's file may not hold these words (port/UNITS.md)" >&2
+    exit 1
+fi
+if grep -n '#' "$file" >&2; then
+    echo "build-unit: a unit's file may not hold the character # (port/UNITS.md)" >&2
+    exit 1
+fi
+# No control byte but a tab and a line's end (code.awk reads the file as one record, and a NUL or its separator would
+# cut it): a control character in a string is written as an escape.
+if tr -d '\t\n\r' < "$file" | grep -q '[[:cntrl:]]'; then
+    echo "build-unit: a unit's file may not hold a control character but a tab and line ends (port/UNITS.md)" >&2
+    exit 1
+fi
+# No raw string (« r"…" », « br"…" »): the comments are taken out below by a reader of strings that knows no raw one.
+if grep -Eqn "(^|[^A-Za-z0-9_])b?r\"" "$file"; then
+    echo "build-unit: a unit's file may not hold a raw string (port/UNITS.md)" >&2
+    exit 1
+fi
+# The code alone (bee/reference/code.awk: comments and the inside of strings and character literals made blanks),
+# with every byte but letters, digits, « _ », « < », « ' » and « ( » made a blank (line ends, any other blank, any
+# byte of a character beyond ASCII): then neither a type « for<'a> … » nor a type of function pointer « fn(…) » (a
+# named function is « fn name(… »).
+squeezed=$(awk -f "$src/bee/reference/code.awk" "$file" | tr -c "A-Za-z0-9_<'(" ' ' | tr -s ' ')
+if printf '%s\n' "$squeezed" | grep -Eq "(^|[^A-Za-z0-9_])for ?< ?'"; then
+    echo "build-unit: a unit's file may not hold a type written « for<'a> … » (port/UNITS.md)" >&2
+    exit 1
+fi
+if printf '%s\n' "$squeezed" | grep -Eq "(^|[^A-Za-z0-9_])fn ?\("; then
+    echo "build-unit: a unit's file may not hold a type of function pointer « fn(…) » (port/UNITS.md)" >&2
+    exit 1
+fi
+case "$src$out" in *'"'*|*'\'*) echo "build-unit: the paths given hold a quote or a backslash" >&2; exit 1 ;; esac
+# The Rust: the crate nd; the unit's crate, no_std (core and alloc alone: no file, network, process or thread);
+# the glue's crate, which the linker takes as a library.
+common="--edition 2021 -C panic=abort -C opt-level=2 -C overflow-checks=on -C debug-assertions=off -C codegen-units=1"
+# shellcheck disable=SC2086
+rustc $common --crate-type rlib --crate-name nd -o "$work/libnd.rlib" "$src/harness/rust/nd.rs"
+cat > "$work/port_root.rs" <<EOF
+#![no_std]
+#![forbid(unsafe_code)]
+extern crate alloc;
+#[path = "$file"]
+pub mod unit;
+EOF
+# shellcheck disable=SC2086
+rustc $common --crate-type rlib --crate-name bee_port --extern nd="$work/libnd.rlib" \
+      -o "$work/libbee_port.rlib" "$work/port_root.rs"
+cat > "$work/glue_root.rs" <<EOF
+extern crate nd;
+extern crate bee_port;
+use bee_port::unit;
+include!("$src/harness/glue/$unit.rs");
+EOF
+# shellcheck disable=SC2086
+rustc $common --crate-type staticlib --crate-name bee_unit --extern nd="$work/libnd.rlib" \
+      --extern bee_port="$work/libbee_port.rlib" -o "$work/libbee_unit.a" "$work/glue_root.rs"
+# The C, without the unit's dissector, in parallel.
+jobs=$(nproc 2>/dev/null || echo 2)
+[ "$jobs" -le 8 ] || jobs=8
+include="-DHAVE_CONFIG_H -I$src/harness/c -I$src/upstream -I$src/libpcap"
+sh "$src/bee/reference/sources.sh" "$src" "$cfile" > "$work/list"
+printf '%s\n' "$src/harness/c/pcap_stubs.c" "$src/harness/c/shim.c" >> "$work/list"
+export include work
+# shellcheck disable=SC2016
+xargs -P "$jobs" -n 1 sh -c 'cc -O1 -std=gnu99 -w $include -c "$1" -o "$work/$(basename "$1" .c).o"' sh < "$work/list"
+cc -O1 -std=gnu99 -Wall -Werror $include -c "$src/harness/c/driver.c" -o "$work/driver.o"
+printf 'const char bee_padding[%s] = {1};\n' "$padding" > "$work/padding.c"
+cc -O1 -c "$work/padding.c" -o "$work/padding.o"
+# The objects in an order drawn from the nonce.
+ls "$work"/*.o | awk -v seed="$seed" 'BEGIN { srand(seed) } { print rand() "\t" $0 }' | sort -n | cut -f2 > "$work/objects"
+# shellcheck disable=SC2046
+cc -fuse-ld=lld "-Wl,--threads=$jobs" "-Wl,--shuffle-sections=*=$seed" -Wl,--undefined=bee_padding -o "$out/driver" \
+   $(cat "$work/objects") "$work/libbee_unit.a" -lgcc_s -lutil -lrt -lpthread -lm -ldl -lc

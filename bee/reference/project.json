@@ -1,0 +1,28 @@
+{
+  "image": "rust",
+  "reference": ["upstream", "libpcap", "harness/c", "harness/corpus", "harness/units.txt", "bee/reference"],
+  "skeleton": ["upstream", "libpcap", "harness/c", "harness/rust", "harness/glue", "harness/units.txt", "bee/reference/build-unit", "bee/reference/sources.sh", "bee/reference/code.awk"],
+  "units": {
+    "msnlb": {"files": ["port/msnlb.rs"], "blank": ["harness/blank/msnlb.rs"], "cases": 2000, "case_bytes": 32768, "answer_bytes": 32768, "refuses": false},
+    "timed": {"files": ["port/timed.rs"], "blank": ["harness/blank/timed.rs"], "cases": 2000, "case_bytes": 32768, "answer_bytes": 32768, "refuses": false},
+    "dtp": {"files": ["port/dtp.rs"], "blank": ["harness/blank/dtp.rs"], "cases": 2000, "case_bytes": 32768, "answer_bytes": 32768, "refuses": false},
+    "hsrp": {"files": ["port/hsrp.rs"], "blank": ["harness/blank/hsrp.rs"], "cases": 2000, "case_bytes": 32768, "answer_bytes": 32768, "refuses": false},
+    "loopback": {"files": ["port/loopback.rs"], "blank": ["harness/blank/loopback.rs"], "cases": 2000, "case_bytes": 32768, "answer_bytes": 32768, "refuses": false},
+    "someip": {"files": ["port/someip.rs"], "blank": ["harness/blank/someip.rs"], "cases": 2000, "case_bytes": 32768, "answer_bytes": 32768, "refuses": false},
+    "syslog": {"files": ["port/syslog.rs"], "blank": ["harness/blank/syslog.rs"], "cases": 2000, "case_bytes": 32768, "answer_bytes": 32768, "refuses": false},
+    "udld": {"files": ["port/udld.rs"], "blank": ["harness/blank/udld.rs"], "cases": 2000, "case_bytes": 32768, "answer_bytes": 32768, "refuses": false},
+    "vqp": {"files": ["port/vqp.rs"], "blank": ["harness/blank/vqp.rs"], "cases": 2000, "case_bytes": 32768, "answer_bytes": 32768, "refuses": false},
+    "ripng": {"files": ["port/ripng.rs"], "blank": ["harness/blank/ripng.rs"], "cases": 2000, "case_bytes": 32768, "answer_bytes": 32768, "refuses": false},
+    "ssh": {"files": ["port/ssh.rs"], "blank": ["harness/blank/ssh.rs"], "cases": 2000, "case_bytes": 32768, "answer_bytes": 32768, "refuses": false},
+    "igrp": {"files": ["port/igrp.rs"], "blank": ["harness/blank/igrp.rs"], "cases": 2000, "case_bytes": 32768, "answer_bytes": 32768, "refuses": false}
+  },
+  "variants": 2,
+  "runs": 2,
+  "build_seconds": 200,
+  "run_seconds": 120,
+  "reference_seconds": 240,
+  "memory_mb": 2048,
+  "build_processes": 64,
+  "output_mb": 512,
+  "unit_bytes": 65536
+}

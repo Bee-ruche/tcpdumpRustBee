@@ -1,0 +1,54 @@
+#!/bin/sh
+# The reference's side, built in its own container (no candidate's file is here), and left in /out:
+#  - /out/reference: tcpdump's printing path with every upstream dissector in C (harness/c/driver.c over
+#    upstream/), built with AddressSanitizer, each unit's C function linked through its reach wrapper
+#    (harness/c/reach.c), which prints nothing unless asked (« --reach »);
+#  - /out/generate: the generator of cases (harness/c/generate.c), with the corpus of upstream's tests
+#    (harness/corpus/tests.bin) and the reach table inside it: which upstream test's packets reach which unit, as the
+#    reference just printed it, every test run once.
+# (BEE_SRC and BEE_OUT name other folders than /src and /out: bee/check.sh gives them, the judge does not.)
+set -eu
+LC_ALL=C
+export LC_ALL
+src="${BEE_SRC:-/src}" out="${BEE_OUT:-/out}"
+# The work folder lies in /out, which the judge bounds by the manifest's output_mb: its containers' /tmp is small.
+work="$out/.work"
+rm -rf "$work"
+mkdir "$work"
+trap 'rm -rf "$work"' EXIT
+jobs=$(nproc 2>/dev/null || echo 2)
+[ "$jobs" -le 8 ] || jobs=8
+include="-DHAVE_CONFIG_H -I$src/harness/c -I$src/upstream -I$src/libpcap"
+asan="-fsanitize=address -fno-omit-frame-pointer"
+# libnetdissect: every C file of upstream but tcpdump's main and its tools (bee/reference/sources.sh says which).
+sh "$src/bee/reference/sources.sh" "$src" > "$work/list"
+printf '%s\n' "$src/harness/c/pcap_stubs.c" "$src/harness/c/reach.c" >> "$work/list"
+export include asan work
+# shellcheck disable=SC2016
+xargs -P "$jobs" -n 1 sh -c 'cc -O1 -g -std=gnu99 -w $include $asan -c "$1" -o "$work/$(basename "$1" .c).o"' sh < "$work/list"
+cc -O1 -g -std=gnu99 -Wall -Werror $include $asan -DBEE_REFERENCE -c "$src/harness/c/driver.c" -o "$work/driver.o"
+wraps=$(grep -v '^#' "$src/harness/units.txt" | awk 'NF == 4 { printf " -Wl,--wrap=%s", $3 }')
+# shellcheck disable=SC2086
+cc $asan -o "$out/reference" "$work"/*.o $wraps
+# The generator, twice: first with an empty reach table, to run the corpus through the reference; then with it.
+: > "$work/reach.txt"
+for pass in first final; do
+    cat > "$work/data.S" <<EOF
+	.section .rodata
+	.balign 16
+	.globl bee_corpus, bee_corpus_end, bee_reach, bee_reach_end
+bee_corpus:
+	.incbin "$src/harness/corpus/tests.bin"
+bee_corpus_end:
+bee_reach:
+	.incbin "$work/reach.txt"
+bee_reach_end:
+	.byte 0
+	.section .note.GNU-stack,"",@progbits
+EOF
+    # (built in /out: the judge's containers may not execute what lies in /tmp)
+    cc -O1 -std=gnu99 -Wall -Wextra -Werror -o "$out/generate" "$src/harness/c/generate.c" "$work/data.S"
+    if [ "$pass" = first ]; then
+        "$out/generate" --reach-all "$out/reference" > "$work/reach.txt"
+    fi
+done
