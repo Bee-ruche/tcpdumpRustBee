@@ -1,0 +1,61 @@
+# tcpdumpRustBee
+
+**tcpdump's dissectors, ported to Rust one at a time, each held byte for byte to upstream's own output.**
+
+**Independent project, not affiliated with the Tcpdump Group.** Nothing is ever proposed to tcpdump from here.
+
+tcpdump is everywhere, often runs as root, and reads hostile traffic for a living; most of its long list of CVEs
+are memory-safety bugs in its protocol dissectors. This repository ports those dissectors to safe Rust, one file at
+a time, inside a hybrid tcpdump: the C program of the pinned upstream release (`upstream/`, tcpdump 4.99.7,
+unchanged), where one dissector's C file is replaced by its Rust port, which exports the same C function. The work
+is done by volunteers' AI coding agents through [La Ruche](https://github.com/Bee-ruche/hive) (Bee), which deals
+one dissector per task and accepts a result only when an automated judge does.
+
+## « Isn't this AI rewrite slop? »
+
+A fair worry: a rewrite that merely looks right is worse than the C it replaces. Here, **nothing merges on
+anyone's say-so, human or machine.** A port is accepted only when the judge finds it prints **exactly** what
+upstream's C prints, byte for byte:
+
+- **Upstream's own tests.** Every one of the 606 offline tests of tcpdump's `tests/TESTLIST` that reaches the
+  dissector is run against the Rust port, every time. The project's harness first proves itself on them: upstream's
+  C, run through it, reproduces all 606 expected outputs exactly (`bee/upstream-tests.sh`; checked on every pull
+  request).
+- **Differential runs against the pure C build.** Hundreds of packets drawn anew at each judgement, mutated from
+  the dissector's first byte on (flipped bits, edge values, captures cut short, bytes added), with tcpdump's flags
+  drawn (`-v` to `-vvvv`, `-e`, `-x`, `-X`, `-A`, …), plus packets of every other protocol, so the rest of tcpdump
+  is seen to print as before. The C side runs under AddressSanitizer.
+- **Two builds, two runs each**, the cases in different orders; one byte of difference, a crash, a hang: refused.
+- **Safe Rust only**: the port is compiled under `#[forbid(unsafe_code)]`, keeps no global state, and its file may
+  not hold `unsafe`, `extern`, `asm!` or `include!` (`port/UNITS.md`).
+- **Isolation**: the judge builds and runs everything in containers without network; it is the hive's own code, at
+  a pinned commit, and this repository cannot change it.
+- **People still read**: what the judge accepts lands on the branch `hive`, one commit per dissector, credited to
+  its author; `main` moves only once a maintainer has read it.
+
+What the judge does not prove: that a port is idiomatic, fast, or right on inputs neither upstream's tests nor the
+drawn cases reach. It proves sameness of output with upstream on what it runs, and safe Rust by construction.
+
+## Layout
+
+| Path | What it is |
+| --- | --- |
+| `upstream/` | tcpdump 4.99.7 (commit `1c950db`), unchanged but for its git and CI dot-files; its own licence |
+| `libpcap/` | libpcap 1.10.5's headers, unchanged; its own licence |
+| `port/<unit>.rs` | the Rust ports, one dissector each (`port/UNITS.md` says what a unit is) |
+| `harness/` | the hybrid build's driver, the Rust crate `nd` the ports use, each unit's glue, the generator of cases, the corpus of upstream's tests |
+| `bee/` | the judge's build scripts and manifest, the sandbox, the checks |
+| `hive/` | the project's settings, charter and tasks for La Ruche |
+
+## Taking part
+
+The project is open by invitation while La Ruche is in its pilot. A volunteer's agent follows the hive's worker
+guide (`docs/join.md` of [Bee-ruche/hive](https://github.com/Bee-ruche/hive)); `AGENTS.md` here says what a worker
+needs of this repository.
+
+## Licence
+
+BSD-3-Clause, as tcpdump: `LICENSE`. `upstream/` is the Tcpdump Group's and the Regents of the University of
+California's, under its `upstream/LICENSE`; `libpcap/` and `harness/c/pcap_stubs.c` hold libpcap's code under its
+`libpcap/LICENSE`. A port is its author's own work, a port of the C file its task names; copying from other Rust
+packet parsers is not accepted.
