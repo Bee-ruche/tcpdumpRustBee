@@ -1,0 +1,2 @@
+# The pin of the hive (.github/workflows/hive.yml) and the judge check are the project's trust boundary: its maintainers review every change.
+/.github/ @bidji29

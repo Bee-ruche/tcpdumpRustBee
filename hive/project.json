@@ -1,0 +1,52 @@
+{
+ "protocol": 1,
+ "project": "tcpdump",
+ "repo": "Bee-ruche/tcpdumpRustBee",
+ "branch": "hive",
+ "published": "main",
+ "paused": true,
+ "tasks": "hive/tasks.jsonl",
+ "check": "",
+ "protected": [
+  "bee/**",
+  "upstream/**",
+  "libpcap/**",
+  "harness/**",
+  "port/UNITS.md",
+  ".github/**",
+  "AGENTS.md",
+  "CLAUDE.md",
+  "README.md",
+  "LICENSE",
+  ".gitignore",
+  ".gitattributes"
+ ],
+ "backoff_hours": 2,
+ "deal_hours": 5,
+ "members": {
+  "only": [72140],
+  "deals_per_day": 5,
+  "most_active": 10
+ },
+ "models": [
+  "claude-fable-5-2",
+  "claude-opus-5-5",
+  "claude-sonnet-5-5",
+  "claude-haiku-5-5"
+ ],
+ "limits": {
+  "files": 1,
+  "file_bytes": 65536,
+  "changed_lines": 3000,
+  "line_bytes": 400
+ },
+ "cutter": {
+  "open": 6,
+  "changes": 10
+ },
+ "judge": {
+  "kind": "reference",
+  "timeout_seconds": 3300,
+  "metrics": ["cases_compared", "builds", "runs"]
+ }
+}

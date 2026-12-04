@@ -1,0 +1,565 @@
+/*
+ * The generator of cases: « generate <unit> <count> », the seed (64 hexadecimal digits) on its input, the cases
+ * framed as the hive's judge reads them (<u32 length><case>…) in /cases/cases.
+ *
+ * What it draws for a unit, from the corpus of upstream's own tests (harness/corpus/tests.bin) and from the table
+ * the reference's build wrote of which tests reach which unit (bee/reference/build-reference, harness/c/reach.c):
+ *  1. fixed cases, in every draw: each upstream test whose packets reach the unit, whole, or cut into pieces of
+ *     consecutive packets that fit a case (only the pieces that reach the unit: the others print through C alone);
+ *  2. drawn cases, to the manifest's count: a packet that reaches the unit, mutated from the unit's first byte on
+ *     (bits flipped, bytes and 16-bit fields overwritten, the capture cut short, bytes added), alone or after the
+ *     packets before it in its test, with tcpdump's flags drawn; a packet that reaches it unmutated, with flags
+ *     drawn; and a packet of any upstream test (the rest of tcpdump, around the unit, must print as before).
+ * Each drawn case is first run by the reference (/ref/reference --one, built with AddressSanitizer): a case on
+ * which upstream's C itself fails (a crash, a sanitizer's report, no end within ten seconds) is drawn again. The
+ * fixed and the drawn cases are shuffled together.
+ */
+#include <errno.h>
+#include <fcntl.h>
+#include <signal.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
+#include "case.h"
+
+extern const uint8_t bee_corpus[], bee_corpus_end[], bee_reach[], bee_reach_end[];
+
+#define CASES bee_path("/cases/cases")
+#define REFERENCE bee_path("/ref/reference")
+
+/* The judge's paths; under bee/check.sh, the same paths below the folder BEE_ROOT names (the judge gives none). */
+static const char *bee_path(const char *path)
+{
+    static char buffer[2][4096];
+    static int which;
+    const char *root = getenv("BEE_ROOT");
+    if (root == NULL || !*root)
+        return path;
+    which ^= 1;
+    snprintf(buffer[which], sizeof buffer[which], "%s%s", root, path);
+    return buffer[which];
+}
+
+static void fail(const char *why)
+{
+    fprintf(stderr, "generate: %s\n", why);
+    exit(2);
+}
+
+/* ------------------------------------------------------------------ the draws: splitmix64 from the seed */
+
+static uint64_t state;
+
+static uint64_t next64(void)
+{
+    uint64_t z = (state += 0x9e3779b97f4a7c15ULL);
+    z = (z ^ (z >> 30)) * 0xbf58476d1ce4e5b9ULL;
+    z = (z ^ (z >> 27)) * 0x94d049bb133111ebULL;
+    return z ^ (z >> 31);
+}
+
+static uint32_t below(uint32_t n) { return n ? (uint32_t)(next64() % n) : 0; }
+static int chance(int percent) { return (int)below(100) < percent; }
+
+/* ------------------------------------------------------------------ the corpus and the reach table */
+
+struct packet { const uint8_t *at; uint32_t size; };          /* CASE_PACKET bytes and the bytes captured */
+struct test { const uint8_t *header; struct packet *packets; uint32_t count; };
+struct point { uint32_t test, packet; long offset; };
+
+static struct test *tests;
+static uint32_t test_count;
+static struct point *points;
+static uint32_t point_count;
+
+static void load_corpus(void)
+{
+    const uint8_t *p = bee_corpus, *end = bee_corpus_end;
+    if (end - p < 8 || memcmp(p, "BEEC", 4) != 0)
+        fail("the corpus is not one");
+    test_count = get32(p + 4);
+    p += 8;
+    tests = calloc(test_count, sizeof *tests);
+    for (uint32_t t = 0; t < test_count; t++) {
+        uint32_t name = p[0] | p[1] << 8;
+        p += 2 + name;
+        uint32_t out = p[0] | p[1] << 8;
+        p += 2 + out;
+        uint32_t size = get32(p);
+        const uint8_t *c = p + 4;
+        p += 4 + size;
+        if (p > end || case_check(c, size) != 0)
+            fail("a test of the corpus is not a case");
+        tests[t].header = c;
+        for (uint32_t at = CASE_HEADER; at < size; at += CASE_PACKET + get32(c + at + 20))
+            tests[t].count++;
+        tests[t].packets = calloc(tests[t].count ? tests[t].count : 1, sizeof(struct packet));
+        uint32_t k = 0;
+        for (uint32_t at = CASE_HEADER; at < size; at += CASE_PACKET + get32(c + at + 20), k++) {
+            tests[t].packets[k].at = c + at;
+            tests[t].packets[k].size = CASE_PACKET + get32(c + at + 20);
+        }
+    }
+}
+
+/* The reach table: lines « test packet unit offset » (test from 0, packet from 1, as the driver counts them). */
+static void load_reach(const char *unit)
+{
+    size_t n = (size_t)(bee_reach_end - bee_reach);
+    char *text = malloc(n + 1), *save, *line;
+    memcpy(text, bee_reach, n);
+    text[n] = 0;
+    points = calloc(n / 8 + 1, sizeof *points);
+    for (line = strtok_r(text, "\n", &save); line; line = strtok_r(NULL, "\n", &save)) {
+        unsigned t, pk;
+        long off;
+        char name[64];
+        if (sscanf(line, "%u %u %63s %ld", &t, &pk, name, &off) != 4)
+            fail("the reach table has a line that is not one");
+        if (strcmp(name, unit) != 0)
+            continue;
+        if (t >= test_count || pk < 1 || pk > tests[t].count)
+            fail("the reach table names a packet the corpus does not hold");
+        points[point_count++] = (struct point){t, pk - 1, off};
+    }
+}
+
+/* ------------------------------------------------------------------ cases */
+
+struct buffer { uint8_t *data; size_t len, cap; };
+
+static void add(struct buffer *b, const void *bytes, size_t n)
+{
+    if (b->len + n > b->cap) {
+        b->cap = (b->len + n) * 2 + 4096;
+        b->data = realloc(b->data, b->cap);
+        if (b->data == NULL)
+            fail("out of memory");
+    }
+    memcpy(b->data + b->len, bytes, n);
+    b->len += n;
+}
+
+struct one { uint8_t *data; uint32_t len; };
+static struct one *made;
+static uint32_t made_count;
+
+static void keep(const uint8_t *c, size_t n)
+{
+    made[made_count].data = malloc(n);
+    memcpy(made[made_count].data, c, n);
+    made[made_count].len = (uint32_t)n;
+    made_count++;
+}
+
+/* Whether the reference prints the case and ends well within ten seconds (1), or not (0). */
+static int reference_takes(const uint8_t *c, size_t n)
+{
+    int in[2];
+    if (pipe(in) != 0)
+        fail("no pipe");
+    pid_t child = fork();
+    if (child < 0)
+        fail("no fork");
+    if (child == 0) {
+        int null = open("/dev/null", O_WRONLY);
+        dup2(in[0], 0);
+        if (null >= 0) {
+            dup2(null, 1);
+            dup2(null, 2);
+        }
+        close(in[0]);
+        close(in[1]);
+        alarm(10);
+        execl(REFERENCE, REFERENCE, "--one", (char *)NULL);
+        _exit(127);
+    }
+    close(in[0]);
+    signal(SIGPIPE, SIG_IGN);
+    size_t done = 0;
+    while (done < n) {
+        ssize_t w = write(in[1], c + done, n - done);
+        if (w <= 0)
+            break;
+        done += (size_t)w;
+    }
+    close(in[1]);
+    int status;
+    while (waitpid(child, &status, 0) < 0)
+        if (errno != EINTR)
+            fail("no wait");
+    if (WIFEXITED(status) && WEXITSTATUS(status) == 127)
+        fail("the reference could not be run");
+    return WIFEXITED(status) && WEXITSTATUS(status) == 0;
+}
+
+/* The fixed cases: every test that reaches the unit, in pieces of consecutive packets that fit a case. */
+static void fixed_cases(void)
+{
+    uint8_t *reaches = NULL;
+    for (uint32_t t = 0; t < test_count; t++) {
+        int any = 0;
+        for (uint32_t i = 0; i < point_count; i++)
+            any |= points[i].test == t;
+        if (!any)
+            continue;
+        free(reaches);
+        reaches = calloc(tests[t].count + 1, 1);
+        for (uint32_t i = 0; i < point_count; i++)
+            if (points[i].test == t)
+                reaches[points[i].packet] = 1;
+        struct buffer piece = {0};
+        int reached = 0;
+        add(&piece, tests[t].header, CASE_HEADER);
+        for (uint32_t k = 0; k < tests[t].count; k++) {
+            struct packet *pk = &tests[t].packets[k];
+            if (CASE_HEADER + pk->size > CASE_MAX)
+                continue;                       /* a packet larger than any case: not taken */
+            if (piece.len + pk->size > CASE_MAX) {
+                if (reached)
+                    keep(piece.data, piece.len);
+                piece.len = CASE_HEADER;
+                reached = 0;
+            }
+            add(&piece, pk->at, pk->size);
+            reached |= reaches[k];
+        }
+        if (reached)
+            keep(piece.data, piece.len);
+        free(piece.data);
+    }
+    free(reaches);
+}
+
+static void draw_flags(uint8_t *h)
+{
+    h[3 + F_V] = (uint8_t)(chance(5) ? 4 : below(4));
+    h[3 + F_E] = (uint8_t)chance(30);
+    h[3 + F_Q] = (uint8_t)chance(10);
+    h[3 + F_HEX] = h[3 + F_HEXASCII] = h[3 + F_ASCII] = 0;
+    if (chance(15))
+        h[3 + F_HEX + below(3)] = (uint8_t)(1 + below(2));
+    h[3 + F_H] = (uint8_t)chance(5);
+    h[3 + F_G] = (uint8_t)chance(10);
+    h[3 + F_B] = (uint8_t)chance(5);
+    h[3 + F_K] = (uint8_t)chance(10);
+    h[3 + F_S] = (uint8_t)chance(10);
+    h[3 + F_T] = (uint8_t)(chance(60) ? 4 : below(6));
+    h[3 + F_NANO] = (uint8_t)chance(10);
+    put32(h + 20, 0);
+}
+
+/* A position in [from, to): most often among the first bytes after `from`, where a dissector's header is. */
+static uint32_t position(uint32_t from, uint32_t to)
+{
+    uint32_t span = to - from;
+    if (chance(70) && span > 48)
+        span = 48;
+    return from + below(span);
+}
+
+static void mutate(uint8_t *packet, uint32_t *caplen, uint32_t *len, uint32_t from, uint32_t room)
+{
+    static const uint16_t fields[] = {0, 1, 2, 0x7f, 0x80, 0xff, 0x100, 0x7fff, 0x8000, 0xfffe, 0xffff};
+    int kind = (int)below(6), rounds = 1 + (int)below(3);
+    if (from > *caplen)
+        from = 0;
+    for (int r = 0; r < rounds; r++) {
+        uint32_t c = *caplen;
+        switch (kind) {
+        case 0:                                          /* bits flipped */
+            if (c > from)
+                for (int i = 1 + (int)below(4); i > 0; i--)
+                    packet[position(from, c)] ^= (uint8_t)(1u << below(8));
+            break;
+        case 1:                                          /* bytes overwritten */
+            if (c > from)
+                for (int i = 1 + (int)below(8); i > 0; i--)
+                    packet[position(from, c)] = (uint8_t)next64();
+            break;
+        case 2:                                          /* a 16-bit field set to a value at an edge */
+            if (c > from + 1) {
+                uint32_t at = position(from, c - 1);
+                uint16_t v = fields[below(sizeof fields / sizeof fields[0])];
+                packet[at] = (uint8_t)(v >> 8);
+                packet[at + 1] = (uint8_t)v;
+            }
+            break;
+        case 3:                                          /* the capture cut short (the packet's length kept) */
+            if (c > from)
+                *caplen = from + below(c - from);
+            break;
+        case 4:                                          /* bytes added */
+            for (uint32_t i = 1 + below(64); i > 0 && *caplen < room; i--) {
+                packet[(*caplen)++] = (uint8_t)next64();
+                (*len)++;
+            }
+            break;
+        default:                                         /* overwritten, then cut short */
+            if (c > from) {
+                packet[position(from, c)] = (uint8_t)next64();
+                *caplen = from + below(c - from + 1);
+            }
+            break;
+        }
+    }
+    if (*len < *caplen)
+        *len = *caplen;
+    if (chance(10))
+        *len = *caplen + below(1500);
+}
+
+/* One drawn case into `out`. */
+static void draw_case(struct buffer *out)
+{
+    static uint8_t packet[CASE_MAX];
+    int what = (int)below(100);
+    struct point pt;
+    if (what < 85) {
+        pt = points[below(point_count)];
+    } else {
+        pt.test = below(test_count);
+        if (tests[pt.test].count == 0)
+            pt = points[below(point_count)];
+        else
+            pt.packet = below(tests[pt.test].count), pt.offset = -1;
+    }
+    const struct test *t = &tests[pt.test];
+    const struct packet *pk = &t->packets[pt.packet];
+    uint8_t header[CASE_HEADER];
+    memcpy(header, t->header, CASE_HEADER);
+    if (what >= 70 || chance(50))
+        draw_flags(header);
+    out->len = 0;
+    add(out, header, CASE_HEADER);
+    if (what < 70 && chance(20)) {                       /* the packets before it in its test, first */
+        uint32_t before = 1 + below(3);
+        uint32_t first = pt.packet > before ? pt.packet - before : 0;
+        for (uint32_t k = first; k < pt.packet; k++)
+            if (out->len + t->packets[k].size < CASE_MAX / 2)
+                add(out, t->packets[k].at, t->packets[k].size);
+    }
+    uint32_t caplen = get32(pk->at + 20), len = get32(pk->at + 16);
+    uint32_t room = CASE_MAX - (uint32_t)out->len - CASE_PACKET;
+    if (caplen > room)
+        caplen = room;
+    if (len < caplen)
+        len = caplen;
+    memcpy(packet, pk->at + CASE_PACKET, caplen);
+    if (what < 70)
+        mutate(packet, &caplen, &len, pt.offset < 0 ? 0 : (uint32_t)pt.offset, room);
+    uint8_t head[CASE_PACKET];
+    memcpy(head, pk->at, CASE_PACKET);
+    put32(head + 16, len);
+    put32(head + 20, caplen);
+    add(out, head, CASE_PACKET);
+    add(out, packet, caplen);
+}
+
+static uint8_t *slurp(const char *path, size_t *n)
+{
+    FILE *f = fopen(path, "rb");
+    struct buffer b = {0};
+    char block[65536];
+    size_t r;
+    if (f == NULL)
+        fail("cannot read a file given");
+    while ((r = fread(block, 1, sizeof block, f)) > 0)
+        add(&b, block, r);
+    fclose(f);
+    *n = b.len;
+    return b.data;
+}
+
+/* « generate --first-difference <cases> <expected> <answers> »: for bee/check.sh, the first case whose answers
+ * differ, said for a person: its flags, its packets (their first bytes), what upstream's C printed, what the unit's
+ * driver printed. */
+static int first_difference(const char *cases, const char *expected, const char *answers)
+{
+    size_t nc, ne, na, c = 0, e = 0, a = 0;
+    uint8_t *C = slurp(cases, &nc), *E = slurp(expected, &ne), *A = slurp(answers, &na);
+    static const char *names[F_COUNT] = {"v", "e", "q", "x", "X", "A", "H", "g", "b", "K", "S", "t", "nano"};
+    for (uint32_t index = 0; c + 4 <= nc; index++) {
+        uint32_t size = get32(C + c);
+        const uint8_t *k = C + c + 4;
+        c += 4 + size;
+        if (e + 9 > ne)
+            break;
+        uint32_t elen = get32(E + e + 5), alen = a + 9 <= na ? get32(A + a + 5) : 0;
+        int same = a + 9 <= na && alen == elen && a + 9 + alen <= na && memcmp(E + e, A + a, 9 + elen) == 0;
+        if (!same) {
+            printf("case %u, flags:", index);
+            for (int f = 0; f < F_COUNT; f++)
+                if (k[3 + f])
+                    printf(" %s=%u", names[f], k[3 + f]);
+            printf(" packettype=%u count=%u\n", k[16], get32(k + 20));
+            for (uint32_t at = CASE_HEADER, p = 1; at + CASE_PACKET <= size; p++) {
+                uint32_t cap = get32(k + at + 20);
+                printf("packet %u: link type %u, len %u, caplen %u, bytes:", p, get32(k + at), get32(k + at + 16), cap);
+                for (uint32_t i = 0; i < cap && i < 96; i++)
+                    printf(" %02x", k[at + CASE_PACKET + i]);
+                printf("%s\n", cap > 96 ? " ..." : "");
+                at += CASE_PACKET + cap;
+            }
+            printf("--- upstream's C printed:\n%.*s\n--- the unit's driver printed:\n", (int)elen, (const char *)E + e + 9);
+            if (a + 9 <= na)
+                printf("%.*s\n", (int)(alen <= na - a - 9 ? alen : na - a - 9), (const char *)A + a + 9);
+            else
+                printf("(nothing: its answers end before this case)\n");
+            return 0;
+        }
+        e += 9 + elen;
+        a += 9 + alen;
+    }
+    printf("no case differs in what both files hold\n");
+    return 0;
+}
+
+/* « generate --tests »: a line « number name expected-output » for each test of the corpus; « generate --test N »:
+ * test N's whole case on the standard output (bee/upstream-tests.sh). */
+static int list_tests(int which)
+{
+    const uint8_t *p = bee_corpus + 8;
+    load_corpus();
+    for (uint32_t t = 0; t < test_count; t++) {
+        uint32_t name = p[0] | p[1] << 8;
+        const uint8_t *n = p + 2;
+        uint32_t out = p[2 + name] | p[3 + name] << 8;
+        const uint8_t *o = p + 4 + name;
+        uint32_t size = get32(p + 4 + name + out);
+        const uint8_t *c = p + 8 + name + out;
+        if (which < 0)
+            printf("%u %.*s %.*s\n", t, (int)name, (const char *)n, (int)out, (const char *)o);
+        else if ((uint32_t)which == t)
+            return fwrite(c, 1, size, stdout) == size && fflush(stdout) == 0 ? 0 : 2;
+        p = c + size;
+    }
+    return which < 0 && fflush(stdout) == 0 ? 0 : 2;
+}
+
+/* « generate --reach-all <reference> »: the reach table of the whole corpus, for the reference's build. Each test is
+ * run by the reference under « --reach »; its lines are written with the test's number in front. */
+static int reach_all(const char *reference)
+{
+    load_corpus();
+    for (uint32_t t = 0; t < test_count; t++) {
+        const uint8_t *c = tests[t].header;
+        size_t n = CASE_HEADER;
+        for (uint32_t k = 0; k < tests[t].count; k++)
+            n += tests[t].packets[k].size;
+        int in[2], out[2];
+        if (pipe(in) != 0 || pipe(out) != 0)
+            fail("no pipe");
+        pid_t child = fork();
+        if (child < 0)
+            fail("no fork");
+        if (child == 0) {
+            dup2(in[0], 0);
+            dup2(out[1], 1);
+            close(in[0]); close(in[1]); close(out[0]); close(out[1]);
+            alarm(120);
+            execl(reference, reference, "--reach", (char *)NULL);
+            _exit(127);
+        }
+        close(in[0]);
+        close(out[1]);
+        pid_t writer = fork();                          /* the case in, while the lines come out */
+        if (writer == 0) {
+            close(out[0]);
+            size_t done = 0;
+            while (done < n) {
+                ssize_t w = write(in[1], c + done, n - done);
+                if (w <= 0)
+                    _exit(1);
+                done += (size_t)w;
+            }
+            _exit(0);
+        }
+        close(in[1]);
+        FILE *lines = fdopen(out[0], "r");
+        char line[256];
+        while (fgets(line, sizeof line, lines))
+            printf("%u %s", t, line);
+        fclose(lines);
+        int status;
+        waitpid(writer, &status, 0);
+        while (waitpid(child, &status, 0) < 0)
+            if (errno != EINTR)
+                fail("no wait");
+        if (!WIFEXITED(status) || WEXITSTATUS(status) != 0) {
+            fprintf(stderr, "generate: the reference failed on upstream test number %u (status %d)\n", t, status);
+            return 2;
+        }
+    }
+    return fflush(stdout) == 0 ? 0 : 2;
+}
+
+int main(int argc, char **argv)
+{
+    char seed[80];
+    if (argc == 3 && strcmp(argv[1], "--reach-all") == 0)
+        return reach_all(argv[2]);
+    if (argc == 2 && strcmp(argv[1], "--reach-table") == 0)
+        return fwrite(bee_reach, 1, (size_t)(bee_reach_end - bee_reach), stdout) == (size_t)(bee_reach_end - bee_reach) ? 0 : 2;
+    if (argc == 5 && strcmp(argv[1], "--first-difference") == 0)
+        return first_difference(argv[2], argv[3], argv[4]);
+    if (argc == 2 && strcmp(argv[1], "--tests") == 0)
+        return list_tests(-1);
+    if (argc == 3 && strcmp(argv[1], "--test") == 0)
+        return list_tests(atoi(argv[2]));
+    if (argc != 3)
+        fail("usage: generate <unit> <count>, the seed on the input");
+    long count = strtol(argv[2], NULL, 10);
+    if (count < 1 || count > 100000)
+        fail("a count from 1 to 100000");
+    if (fgets(seed, sizeof seed, stdin) == NULL || strlen(seed) < 64)
+        fail("no seed on the input");
+    for (int i = 0; i < 64; i++) {
+        char h = seed[i];
+        int v = h >= '0' && h <= '9' ? h - '0' : h >= 'a' && h <= 'f' ? h - 'a' + 10 : -1;
+        if (v < 0)
+            fail("a seed of 64 hexadecimal digits");
+        state = (state ^ (uint64_t)v) * 0x100000001b3ULL + (uint64_t)i;  /* FNV-style: every digit counts */
+    }
+    load_corpus();
+    load_reach(argv[1]);
+    if (point_count == 0)
+        fail("no upstream test reaches this unit");
+    made = calloc((size_t)count, sizeof *made);
+    fixed_cases();
+    if (made_count > (uint32_t)count)
+        fail("the unit's upstream tests make more cases than the manifest's count");
+    struct buffer c = {0};
+    uint32_t tries = 0;
+    while (made_count < (uint32_t)count) {
+        if (++tries > 20u * (uint32_t)count + 100)
+            fail("the reference failed on too many drawn cases");
+        draw_case(&c);
+        if (case_check(c.data, c.len) != 0)
+            fail("a drawn case is not one (the generator's own error)");
+        if (reference_takes(c.data, c.len))
+            keep(c.data, c.len);
+    }
+    for (uint32_t i = made_count - 1; i > 0; i--) {     /* the fixed cases among the drawn ones */
+        uint32_t j = below(i + 1);
+        struct one tmp = made[i];
+        made[i] = made[j];
+        made[j] = tmp;
+    }
+    FILE *out = fopen(CASES, "wb");
+    if (out == NULL)
+        fail("cannot write the cases");
+    for (uint32_t i = 0; i < made_count; i++) {
+        uint8_t length[4];
+        put32(length, made[i].len);
+        if (fwrite(length, 1, 4, out) != 4 || fwrite(made[i].data, 1, made[i].len, out) != made[i].len)
+            fail("cannot write the cases");
+    }
+    if (fclose(out) != 0)
+        fail("cannot write the cases");
+    return 0;
+}

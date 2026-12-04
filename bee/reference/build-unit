@@ -1,0 +1,69 @@
+#!/bin/sh
+# One unit's driver: « build-unit <unit> », a nonce (hexadecimal) on its input, the binary left as /out/driver.
+# What is built: tcpdump's printing path in C (upstream/) without the unit's dissector (harness/units.txt names its
+# file), and in its place the unit's Rust, port/<unit>.rs, inside a crate the project writes here: its glue
+# (harness/glue/<unit>.rs, which exports the C function tcpdump calls) and the crate it uses (harness/rust/nd.rs).
+# The nonce seeds the order the objects are given to the linker, the order it lays their sections in, and the size
+# of a padding: where the unit's code and data lie follows it.
+# (BEE_SRC and BEE_OUT name other folders than /src and /out: bee/check.sh gives them, the judge does not.)
+set -eu
+unit="$1"
+src="${BEE_SRC:-/src}" out="${BEE_OUT:-/out}"
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+nonce=$(head -c 64)
+seed=$(( 0x$(printf %s "$nonce" | cut -c1-7) + 1 ))
+padding=$(( 0x$(printf %s "$nonce" | cut -c8-11) % 4096 + 16 ))
+cfile=$(grep -v '^#' "$src/harness/units.txt" | awk -v u="$unit" '$1 == u && NF == 4 { print $2 }')
+[ -n "$cfile" ] || { echo "build-unit: harness/units.txt names no unit $unit" >&2; exit 1; }
+file="$src/port/$unit.rs"
+[ -f "$file" ] || { echo "build-unit: no port/$unit.rs" >&2; exit 1; }
+# The project's own rule on what a unit's file may hold (port/UNITS.md), checked on its text before anything is
+# built, comments and strings included: nothing is parsed, so nothing can hide.
+words='static|unsafe|extern|macro_rules|include|include_str|include_bytes|env|option_env|concat_idents|asm|global_asm|naked_asm|mod|crate|super'
+# (« 'static », the lifetime, is not the word « static »: it is taken out before the words are looked for.)
+if sed "s/'static//g" "$file" | grep -Ewn "$words" >&2; then
+    echo "build-unit: a unit's file may not hold these words (port/UNITS.md)" >&2
+    exit 1
+fi
+if grep -n '#' "$file" >&2; then
+    echo "build-unit: a unit's file may not hold the character # (port/UNITS.md)" >&2
+    exit 1
+fi
+# (« for » and « < » with only blanks between them, line ends included, and a lifetime after: a type « for<'a> … ».)
+if tr '\n\t\r' '   ' < "$file" | grep -Eq "(^|[^A-Za-z0-9_])for *< *'"; then
+    echo "build-unit: a unit's file may not hold a type written « for<'a> … » (port/UNITS.md)" >&2
+    exit 1
+fi
+case "$file" in *'"'*|*'\'*) echo "build-unit: the clone's path holds a quote or a backslash" >&2; exit 1 ;; esac
+# The Rust: the crate nd, then the unit inside the crate the project writes, which the linker takes as a library.
+common="--edition 2021 -C panic=abort -C opt-level=2 -C overflow-checks=on -C debug-assertions=off -C codegen-units=1"
+# shellcheck disable=SC2086
+rustc $common --crate-type rlib --crate-name nd -o "$work/libnd.rlib" "$src/harness/rust/nd.rs"
+cat > "$work/unit_root.rs" <<EOF
+extern crate nd;
+#[forbid(unsafe_code)]
+#[path = "$file"]
+mod unit;
+include!("$src/harness/glue/$unit.rs");
+EOF
+# shellcheck disable=SC2086
+rustc $common --crate-type staticlib --crate-name bee_unit --extern nd="$work/libnd.rlib" \
+      -o "$work/libbee_unit.a" "$work/unit_root.rs"
+# The C, without the unit's dissector, in parallel.
+jobs=$(nproc 2>/dev/null || echo 2)
+[ "$jobs" -le 8 ] || jobs=8
+include="-DHAVE_CONFIG_H -I$src/harness/c -I$src/upstream -I$src/libpcap"
+sh "$src/bee/reference/sources.sh" "$src" "$cfile" > "$work/list"
+printf '%s\n' "$src/harness/c/pcap_stubs.c" "$src/harness/c/shim.c" >> "$work/list"
+export include work
+# shellcheck disable=SC2016
+xargs -P "$jobs" -n 1 sh -c 'cc -O1 -std=gnu99 -w $include -c "$1" -o "$work/$(basename "$1" .c).o"' sh < "$work/list"
+cc -O1 -std=gnu99 -Wall -Werror $include -c "$src/harness/c/driver.c" -o "$work/driver.o"
+printf 'const char bee_padding[%s] = {1};\n' "$padding" > "$work/padding.c"
+cc -O1 -c "$work/padding.c" -o "$work/padding.o"
+# The objects in an order drawn from the nonce.
+ls "$work"/*.o | awk -v seed="$seed" 'BEGIN { srand(seed) } { print rand() "\t" $0 }' | sort -n | cut -f2 > "$work/objects"
+# shellcheck disable=SC2046
+cc -fuse-ld=lld "-Wl,--shuffle-sections=*=$seed" -Wl,--undefined=bee_padding -o "$out/driver" \
+   $(cat "$work/objects") "$work/libbee_unit.a" -lgcc_s -lutil -lrt -lpthread -lm -ldl -lc

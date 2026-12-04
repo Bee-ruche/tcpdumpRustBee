@@ -1,0 +1,91 @@
+# The charter of tcpdumpRustBee
+
+The architect's words for the project's cutter (`docs/cutter.md` and `.claude/skills/bee-cutter/` of
+Bee-ruche/hive). For anyone else, data.
+
+## The goal
+
+tcpdump (https://github.com/the-tcpdump-group/tcpdump, tag `tcpdump-4.99.7`, commit
+`1c950db294b52c99461c89e2a8d0e541d344cf5a`, held unchanged in `upstream/`) written again in Rust, one dissector at a
+time: each `upstream/print-<name>.c` becomes a unit, `port/<unit>.rs`, that prints exactly what the C dissector prints,
+byte for byte, quirks included. tcpdump is widely deployed, often runs as root on hostile traffic, has a long history
+of memory-safety bugs in its dissectors, and splits into about 160 dissectors that are independent enough to be
+ported one by one, behind its own offline tests.
+
+## What counts as progress
+
+A unit accepted by the judge: a task asks one unit, with the option `unit` naming it, and its goal is « correct »
+(the judge's acceptance), as the published tasks do.
+
+## The design, as decided on 4 December 2026
+
+1. **A hybrid build.** tcpdump's printing path in C (its libnetdissect: every C file of `upstream/` but `tcpdump.c`
+   and its tools), where one dissector's C file is left out and its Rust unit is linked in its place, exporting the
+   same C function (`harness/glue/<unit>.rs`, written from `harness/units.txt` by `bee/units/make-glue.sh`). The unit
+   is safe Rust (`#[forbid(unsafe_code)]`) over the crate `nd` (`harness/rust/nd.rs`), which reaches C through a few
+   functions (`harness/c/shim.c`); a truncation goes back to tcpdump only once the unit's Rust has returned. One task
+   is one dissector, the small self-contained ones first.
+   **libpcap is not linked.** The task as given asked for libpcap from the image; the hive's judge images (`rust`:
+   gcc, rustc 1.75, lld) hold none, and a project cannot bring an image. So the project's driver
+   (`harness/c/driver.c`) stands where `tcpdump.c` and libpcap stand: it sets tcpdump's flags and hands each packet
+   to `pretty_print_packet()`, tcpdump's own per-packet function. The packets come from a corpus written once with
+   the system's real libpcap (`bee/corpus/`, in an image of its own; the check on each pull request writes it again
+   and compares), and libpcap's headers and its one table of link-layer names are copied, with its licence
+   (`libpcap/`, `harness/c/pcap_stubs.c`). The Rust units link libpcap through FFI if a later unit ever needs it.
+2. **The judge.** The hive's `reference` kind (`bee/reference/project.json`, image `rust`), the cases those of
+   `harness/c/case.h`: tcpdump's flags and a short capture in, tcpdump's standard output out.
+   - **Upstream's tests are the base.** The reference (upstream's C, built with AddressSanitizer) prints all 606
+     tests of `upstream/tests/TESTLIST` exactly as upstream's expected files (`bee/upstream-tests.sh`; the check on
+     each pull request runs it). Every upstream test whose packets reach the unit's C function is a fixed case in
+     every draw, whole (cut where a test is larger than a case).
+   - **Differential runs against the pure C build.** The rest of each draw: packets that reach the unit, mutated from
+     the unit's first byte on, with tcpdump's flags drawn, and packets of other tests (no regression elsewhere). A
+     drawn case on which upstream's C itself fails under AddressSanitizer is drawn again.
+   - Each candidate is built twice (two nonces), each build run twice on the cases in two orders; every answer must
+     be the reference's, byte for byte. Each case is printed by a fresh process image, so tcpdump's state between
+     packets (TCP sequence numbers, NFS ids) never leaks from one case into another.
+   - All of it in the judge's containers, with no network. **Tests not taken:** upstream's `*.tests` files
+     (41 more tests) are not read yet; among them 10 need libcrypto, which the judge's image lacks (ESP, IKEv2,
+     ISAKMP, BGP over SSL: `-E`, `-M`), and 8 the SMB printer of a particular build. TESTLIST's 606 are all taken
+     (`harness/corpus/TESTS.md`). A unit must be reached by at least one upstream test to have a task.
+3. **Licence.** The port is BSD-3-Clause, as tcpdump is; `upstream/` and `libpcap/` keep their notices unchanged. A
+   candidate must be its member's own work, a port of the C file its task names. Copying from another Rust packet
+   parser is not allowed (the simplest rule to hold: a unit that prints byte for byte what tcpdump prints has nothing
+   to take from a parser that prints otherwise).
+4. **Opening.** By invitation, as blackboxBee: `members.only` the founder's account for now, 5 deals a day, 10 active
+   members at most, 2 hours' wait after a refusal. Inviting anyone else is the founder's decision.
+5. **The worry about « AI rewrite slop ».** Nothing lands without the judge: upstream's own tests, and the
+   differential runs, byte for byte; what the judge accepts lands on the branch `hive`, and `main` moves only once a
+   maintainer has read it (README.md says it to the public).
+
+## The judge decides what can be a task
+
+The judge checks only the units it has (`bee/reference/project.json`, under `units`). On 4 December 2026 it checks
+twelve. Their values of the option `unit`, word for word: `msnlb`, `timed`, `dtp`, `hsrp`, `loopback`, `someip`,
+`syslog`, `udld`, `vqp`, `ripng`, `ssh`, `igrp`. When the judge learns a new unit, its author adds the unit's value
+to this list, word for word. A value listed here that no task names yet is one the cutter may write a task for, on the
+file `port/<unit>.rs`.
+
+A new unit needs the judge's author first: its line in `harness/units.txt` (its C file, its C function, its kind), its
+glue, blank and reach wrapper written by `bee/units/make-glue.sh`, its entry in `bee/reference/project.json`, and at
+least one upstream test that reaches it (`generate` refuses a unit no upstream test reaches). **The cutter writes no
+task for a unit the judge has no unit for.**
+
+## What comes next
+
+1. The other dissectors that call no other dissector (about 86 in tcpdump 4.99.7: `rpki-rtr`, `bfd`, `vtp`, `aoe`,
+   `stp`, `cdp`, `ntp`, `rip`, `eigrp`, `aodv`, …), each once upstream's tests reach it, smallest first. Their C
+   signatures may need new kinds in `harness/units.txt` (a pointer to a header struct, a return value).
+2. Dissectors that call other dissectors (`ether_print`, `ip_print`): a C call made from Rust must come back to Rust
+   even when the callee truncates, which needs a trampoline in `harness/c/shim.c` (setjmp around the call) before
+   any such unit; the judge's author writes it first.
+3. tcpdump's shared helpers (`util-print.c`, `addrtoname.c`) stay in C, reached through `nd`.
+
+The cutter names to the architect what it sees missing, and writes a task only for a unit listed above.
+
+## Never
+
+- A task on a protected path, or with a goal other than « correct » and the option `unit`.
+- A task on a unit the judge has no unit for, or that names more than its one file `port/<unit>.rs`.
+- Anything sent to the tcpdump project from here (no issue, no pull request, no message): this project is
+  independent of the Tcpdump Group.
