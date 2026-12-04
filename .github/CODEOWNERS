@@ -1,2 +1,3 @@
-# The pin of the hive (.github/workflows/hive.yml) and the judge check are the project's trust boundary: its maintainers review every change.
-/.github/ @bidji29
+# Every change is reviewed by the project's maintainers: the pin of the hive (.github/workflows/hive.yml), the judge's files
+# (bee/, harness/), the settings (hive/) and the rest.
+* @bidji29

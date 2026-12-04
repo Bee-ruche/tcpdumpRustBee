@@ -30,8 +30,9 @@
 #define CASE_VERSION 1
 #define CASE_HEADER 24
 #define CASE_PACKET 24
-#define CASE_MAX 65536          /* the manifest's case_bytes */
-#define ANSWER_MAX 131072       /* the manifest's answer_bytes: a longer output is cut there, on both sides */
+#define CASE_MAX 32768          /* the manifest's case_bytes */
+#define ANSWER_MAX 32768        /* the manifest's answer_bytes: a longer output is cut there, on both sides */
+#define PIECE_MAX 8192          /* the packets of a fixed case, at most (one larger packet goes alone) */
 
 enum { F_V, F_E, F_Q, F_HEX, F_HEXASCII, F_ASCII, F_H, F_G, F_B, F_K, F_S, F_T, F_NANO, F_COUNT };
 

@@ -8,6 +8,8 @@
 # cases in two orders of its own; it bounds each build and each run in time and memory (bee/reference/project.json);
 # it builds with rustc 1.75, edition 2021 (use nothing newer: this check says which rustc it used).
 set -eu
+LC_ALL=C
+export LC_ALL
 unit="${1:?usage: sh bee/check.sh <unit>   (the units: harness/units.txt)}"
 grep -v '^#' harness/units.txt | awk '{ print $1 }' | grep -qx "$unit" || { echo "check: harness/units.txt names no unit $unit" >&2; exit 2; }
 [ -f "port/$unit.rs" ] || { echo "check: no unit port/$unit.rs" >&2; exit 2; }

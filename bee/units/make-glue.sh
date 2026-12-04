@@ -12,7 +12,8 @@ cat > "$reach" <<'EOF'
 /*
  * The reference's reach (written by bee/units/make-glue.sh from harness/units.txt: do not edit). In the reference's
  * build alone, each unit's C function is linked through a wrapper (ld's --wrap): under « driver --reach » it prints
- * which packet of the case reached which unit, and where in the packet the unit's bytes start. The generator of
+ * which packet of the case reached which unit, where in the packet the unit's bytes start, and the length argument
+ * the unit was given (-1 for a function that takes none). The generator of
  * cases (harness/c/generate.c) takes, for a unit, the upstream tests whose packets reach it, and mutates the bytes
  * from there on. The wrapper then calls the C function itself: the reference prints exactly what tcpdump prints.
  */
@@ -25,26 +26,26 @@ cat > "$reach" <<'EOF'
 
 int bee_reach_packet, bee_reach_report;
 
-static void reached(const char *unit, const netdissect_options *ndo, const u_char *bp)
+static void reached(const char *unit, const netdissect_options *ndo, const u_char *bp, long length)
 {
     long offset = -1;
     if (ndo->ndo_packetp != NULL && bp >= ndo->ndo_packetp && bp <= ndo->ndo_snapend)
         offset = (long)(bp - ndo->ndo_packetp);
     if (bee_reach_report)
-        printf("%d %s %ld\n", bee_reach_packet, unit, offset);
+        printf("%d %s %ld %ld\n", bee_reach_packet, unit, offset, length);
 }
 EOF
 grep -v '^#' "$units" | while read -r unit file symbol kind; do
     [ -n "$unit" ] || continue
     case "$kind" in
         bp) cparams="netdissect_options *ndo, const u_char *bp"; cargs="ndo, bp"
-            rparams="ndo: *mut nd::Options, bp: *const u8"; rargs=""
+            rparams="ndo: *mut nd::Options, bp: *const u8"; rargs=""; clen="-1"
             rsig="pub fn print(nd: &mut Nd, p: &Packet<'_>) -> R<()>"; blankuse="(nd, p)" ;;
         bp_len) cparams="netdissect_options *ndo, const u_char *bp, u_int length"; cargs="ndo, bp, length"
-            rparams="ndo: *mut nd::Options, bp: *const u8, length: u32"; rargs=", length"
+            rparams="ndo: *mut nd::Options, bp: *const u8, length: u32"; rargs=", length"; clen="(long)length"
             rsig="pub fn print(nd: &mut Nd, p: &Packet<'_>, length: u32) -> R<()>"; blankuse="(nd, p, length)" ;;
         bp_len_ttl) cparams="netdissect_options *ndo, const u_char *bp, u_int length, u_int ttl"; cargs="ndo, bp, length, ttl"
-            rparams="ndo: *mut nd::Options, bp: *const u8, length: u32, ttl: u32"; rargs=", length, ttl"
+            rparams="ndo: *mut nd::Options, bp: *const u8, length: u32, ttl: u32"; rargs=", length, ttl"; clen="(long)length"
             rsig="pub fn print(nd: &mut Nd, p: &Packet<'_>, length: u32, ttl: u32) -> R<()>"; blankuse="(nd, p, length, ttl)" ;;
         *) echo "make-glue: unknown kind $kind for $unit" >&2; exit 1 ;;
     esac
@@ -53,7 +54,7 @@ grep -v '^#' "$units" | while read -r unit file symbol kind; do
 void __real_$symbol($cparams);
 void __wrap_$symbol($cparams)
 {
-    reached("$unit", ndo, bp);
+    reached("$unit", ndo, bp, $clen);
     __real_$symbol($cargs);
 }
 EOF

@@ -11,7 +11,7 @@
  *     packets before it in its test, with tcpdump's flags drawn; a packet that reaches it unmutated, with flags
  *     drawn; and a packet of any upstream test (the rest of tcpdump, around the unit, must print as before).
  * Each drawn case is first run by the reference (/ref/reference --one, built with AddressSanitizer): a case on
- * which upstream's C itself fails (a crash, a sanitizer's report, no end within ten seconds) is drawn again. The
+ * which upstream's C itself fails (a crash, a sanitizer's report, no end within two seconds) is drawn again. The
  * fixed and the drawn cases are shuffled together.
  */
 #include <errno.h>
@@ -21,6 +21,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -69,7 +70,7 @@ static int chance(int percent) { return (int)below(100) < percent; }
 
 struct packet { const uint8_t *at; uint32_t size; };          /* CASE_PACKET bytes and the bytes captured */
 struct test { const uint8_t *header; struct packet *packets; uint32_t count; };
-struct point { uint32_t test, packet; long offset; };
+struct point { uint32_t test, packet; long offset, length; };  /* length: the unit's length argument, or -1 */
 
 static struct test *tests;
 static uint32_t test_count;
@@ -106,7 +107,8 @@ static void load_corpus(void)
     }
 }
 
-/* The reach table: lines « test packet unit offset » (test from 0, packet from 1, as the driver counts them). */
+/* The reach table: lines « test packet unit offset length » (test from 0, packet from 1, as the driver counts them;
+ * length is the length argument the unit's C function was given, -1 for a function that takes none). */
 static void load_reach(const char *unit)
 {
     size_t n = (size_t)(bee_reach_end - bee_reach);
@@ -116,15 +118,15 @@ static void load_reach(const char *unit)
     points = calloc(n / 8 + 1, sizeof *points);
     for (line = strtok_r(text, "\n", &save); line; line = strtok_r(NULL, "\n", &save)) {
         unsigned t, pk;
-        long off;
+        long off, len;
         char name[64];
-        if (sscanf(line, "%u %u %63s %ld", &t, &pk, name, &off) != 4)
+        if (sscanf(line, "%u %u %63s %ld %ld", &t, &pk, name, &off, &len) != 5)
             fail("the reach table has a line that is not one");
         if (strcmp(name, unit) != 0)
             continue;
         if (t >= test_count || pk < 1 || pk > tests[t].count)
             fail("the reach table names a packet the corpus does not hold");
-        points[point_count++] = (struct point){t, pk - 1, off};
+        points[point_count++] = (struct point){t, pk - 1, off, len};
     }
 }
 
@@ -148,15 +150,19 @@ struct one { uint8_t *data; uint32_t len; };
 static struct one *made;
 static uint32_t made_count;
 
+static uint32_t made_most;
+
 static void keep(const uint8_t *c, size_t n)
 {
+    if (made_count >= made_most)
+        fail("the unit's upstream tests make more cases than the manifest's count");
     made[made_count].data = malloc(n);
     memcpy(made[made_count].data, c, n);
     made[made_count].len = (uint32_t)n;
     made_count++;
 }
 
-/* Whether the reference prints the case and ends well within ten seconds (1), or not (0). */
+/* Whether the reference prints the case and ends well within two seconds (1), or not (0). */
 static int reference_takes(const uint8_t *c, size_t n)
 {
     int in[2];
@@ -174,7 +180,7 @@ static int reference_takes(const uint8_t *c, size_t n)
         }
         close(in[0]);
         close(in[1]);
-        alarm(10);
+        alarm(2);
         execl(REFERENCE, REFERENCE, "--one", (char *)NULL);
         _exit(127);
     }
@@ -219,7 +225,7 @@ static void fixed_cases(void)
             struct packet *pk = &tests[t].packets[k];
             if (CASE_HEADER + pk->size > CASE_MAX)
                 continue;                       /* a packet larger than any case: not taken */
-            if (piece.len + pk->size > CASE_MAX) {
+            if (piece.len > CASE_HEADER && piece.len + pk->size > CASE_HEADER + PIECE_MAX) {
                 if (reached)
                     keep(piece.data, piece.len);
                 piece.len = CASE_HEADER;
@@ -260,6 +266,43 @@ static uint32_t position(uint32_t from, uint32_t to)
     if (chance(70) && span > 48)
         span = 48;
     return from + below(span);
+}
+
+/* The bytes before the unit's own: a 16-bit field that carries the length the unit is given (equal to it, or to it
+ * and a header: UDP's, IP's, …) set to a value at an edge, so that the unit's length argument varies apart from the
+ * bytes captured (0, a few, one less or one more than the original, anything below it); or bits flipped anywhere. */
+static void mutate_outer(uint8_t *packet, uint32_t caplen, uint32_t from, long length)
+{
+    static const uint32_t headers[] = {0, 4, 8, 12, 16, 20, 24, 28, 32, 40, 48};
+    uint32_t found[64], n = 0;
+    if (from > caplen)
+        from = caplen;
+    for (uint32_t at = 0; length >= 0 && at + 1 < from && n < 64; at++) {
+        uint32_t v = (uint32_t)packet[at] << 8 | packet[at + 1];
+        for (size_t k = 0; k < sizeof headers / sizeof headers[0]; k++)
+            if (v == (uint32_t)length + headers[k]) {
+                found[n++] = at;
+                break;
+            }
+    }
+    if (n == 0 || chance(20)) {
+        for (int i = 1 + (int)below(3); i > 0 && caplen > 0; i--)
+            packet[below(caplen)] ^= (uint8_t)(1u << below(8));
+        return;
+    }
+    uint32_t at = found[below(n)];
+    uint32_t delta = ((uint32_t)packet[at] << 8 | packet[at + 1]) - (uint32_t)length, target;
+    switch (below(6)) {
+    case 0: target = 0; break;
+    case 1: target = below(9); break;
+    case 2: target = length > 0 ? (uint32_t)length - 1 : 0; break;
+    case 3: target = (uint32_t)length + 1; break;
+    case 4: target = below((uint32_t)length + 1); break;
+    default: target = below(64); break;
+    }
+    uint32_t v = (target + delta) & 0xffff;
+    packet[at] = (uint8_t)(v >> 8);
+    packet[at + 1] = (uint8_t)v;
 }
 
 static void mutate(uint8_t *packet, uint32_t *caplen, uint32_t *len, uint32_t from, uint32_t room)
@@ -326,7 +369,7 @@ static void draw_case(struct buffer *out)
         if (tests[pt.test].count == 0)
             pt = points[below(point_count)];
         else
-            pt.packet = below(tests[pt.test].count), pt.offset = -1;
+            pt.packet = below(tests[pt.test].count), pt.offset = -1, pt.length = -1;
     }
     const struct test *t = &tests[pt.test];
     const struct packet *pk = &t->packets[pt.packet];
@@ -350,8 +393,14 @@ static void draw_case(struct buffer *out)
     if (len < caplen)
         len = caplen;
     memcpy(packet, pk->at + CASE_PACKET, caplen);
-    if (what < 70)
-        mutate(packet, &caplen, &len, pt.offset < 0 ? 0 : (uint32_t)pt.offset, room);
+    if (what < 70) {
+        uint32_t from = pt.offset < 0 ? 0 : (uint32_t)pt.offset;
+        int outer = chance(30);
+        if (outer)
+            mutate_outer(packet, caplen, from, pt.length);
+        if (!outer || chance(30))
+            mutate(packet, &caplen, &len, from, room);
+    }
     uint8_t head[CASE_PACKET];
     memcpy(head, pk->at, CASE_PACKET);
     put32(head + 16, len);
@@ -530,14 +579,16 @@ int main(int argc, char **argv)
     if (point_count == 0)
         fail("no upstream test reaches this unit");
     made = calloc((size_t)count, sizeof *made);
+    made_most = (uint32_t)count;
     fixed_cases();
-    if (made_count > (uint32_t)count)
-        fail("the unit's upstream tests make more cases than the manifest's count");
     struct buffer c = {0};
     uint32_t tries = 0;
+    time_t start = time(NULL);
     while (made_count < (uint32_t)count) {
         if (++tries > 20u * (uint32_t)count + 100)
             fail("the reference failed on too many drawn cases");
+        if (time(NULL) - start > 150)
+            fail("drawing the cases took more than 150 s: upstream's C is too slow on this unit's drawn cases, or the count too high");
         draw_case(&c);
         if (case_check(c.data, c.len) != 0)
             fail("a drawn case is not one (the generator's own error)");

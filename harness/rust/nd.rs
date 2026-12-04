@@ -46,7 +46,7 @@ pub type R<T> = Result<T, Trunc>;
 #[macro_export]
 macro_rules! nd_print {
     ($nd:expr, $($arg:tt)*) => {
-        $nd.print_fmt(::std::format_args!($($arg)*))
+        $nd.print_fmt(::core::format_args!($($arg)*))
     };
 }
 
@@ -60,6 +60,7 @@ pub struct Nd {
 pub struct Packet<'a> {
     data: &'a [u8],
     base: *const u8,
+    end: *const u8,
 }
 
 /// For a unit's glue only (`harness/glue/`): the `Nd` and the `Packet` of a C call, with the protocol's name set
@@ -76,7 +77,7 @@ pub unsafe fn enter<'a>(ndo: *mut Options, bp: *const u8, name: &'static [u8]) -
     } else {
         std::slice::from_raw_parts(bp, end as usize - bp as usize)
     };
-    (nd, Packet { data, base: bp })
+    (nd, Packet { data, base: bp, end })
 }
 
 /// For a unit's glue only: the unit returned `Err(Trunc)`; back to tcpdump, which prints ` [|<protocol>]`.
@@ -111,7 +112,7 @@ impl<'a> Packet<'a> {
     /// The packet from `at` on, as C's `bp + at`; empty past the bytes captured.
     pub fn from(&self, at: usize) -> Packet<'a> {
         let data = if at <= self.data.len() { &self.data[at..] } else { &[] };
-        Packet { data, base: self.base.wrapping_add(at) }
+        Packet { data, base: self.base.wrapping_add(at), end: self.end }
     }
     /// `GET_U_1(bp + at)`.
     pub fn u8(&self, at: usize) -> R<u8> {
@@ -367,11 +368,14 @@ impl Nd {
     /// `print_unknown_data(ndo, bp + at, indent, len)`: a hex dump of at most `len` bytes captured from `at`,
     /// each line starting with `indent`; false (and tcpdump's own message) when `at` is past the bytes captured.
     pub fn print_unknown_data(&mut self, p: &Packet<'_>, at: usize, indent: &str, len: u32) -> bool {
-        if at > p.available() {
+        // C's test is on the pointers: bp + at past the end of the capture (a Packet made past it is empty, but its
+        // base keeps where it points).
+        let cp = (p.base as usize).wrapping_add(at);
+        if p.base.is_null() || cp > p.end as usize {
             nd_print!(self, "{}Dissector error: print_unknown_data() called with pointer past end of packet", indent);
             return false;
         }
-        let shown = (len as usize).min(p.available() - at);
+        let shown = (len as usize).min(p.end as usize - cp);
         let mut text: Vec<u8> = indent.bytes().filter(|&b| b != 0).collect();
         text.push(0);
         // SAFETY: as in flag; `shown` bytes from `at` are captured, so hex_print reads none past them.

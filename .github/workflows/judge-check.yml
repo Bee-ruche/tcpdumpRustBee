@@ -8,10 +8,14 @@
 #     bounds, the reference and the generator built in their container, the control (the blank unit built twice with
 #     two nonces, two different binaries, nothing written on no case), cases drawn and framed. No unit is judged here.
 #
+#  4. the rules on a unit's file refuse what they say, and a unit that prints nothing is refused at the comparison.
+#
 # The judge is Bee-ruche/hive's, at the commit .github/workflows/hive.yml runs: move both together (the check fails
-# when they differ). The project's code runs only in containers without network; this workflow holds no secret and
-# reads only. It runs the pull request's own copy of itself: it tells mistakes, it does not guard against a pull
-# request that changes it (who merges reads that).
+# when they differ). The project's code runs only in containers without network, but for the two images' own
+# recipes, which docker builds with network (the hive's judge image; bee/corpus/Dockerfile, the pull request's own
+# copy); this workflow holds no secret and reads only. It runs the pull request's own copy of itself: it tells
+# mistakes, it does not guard against a pull request that changes it or the corpus image (who merges reads that,
+# and CODEOWNERS asks the maintainers' review of every change).
 name: Judge check
 on:
   pull_request:
@@ -37,13 +41,15 @@ jobs:
       - name: The judge is the one the project's run names
         run: |
           judged="$(git -C protocol rev-parse HEAD)"
-          runs="$(sed -n 's|^ *uses: Bee-ruche/hive/\.github/workflows/run\.yml@\([0-9a-f]\{40\}\)$|\1|p' project/.github/workflows/hive.yml)"
-          echo "this check judges with Bee-ruche/hive at $judged; hive.yml runs $runs"
-          [ "$judged" = "$runs" ] || { echo "::error::move this workflow's judge and hive.yml's commit together"; exit 1; }
-      - name: The tip, written out without its repository (the judge refuses a tree that is one)
+          for job in run next; do
+            runs="$(sed -n "s|^ *uses: Bee-ruche/hive/\.github/workflows/$job\.yml@\([0-9a-f]\{40\}\)\$|\1|p" project/.github/workflows/hive.yml)"
+            echo "this check judges with Bee-ruche/hive at $judged; hive.yml's $job.yml is at $runs"
+            [ "$judged" = "$runs" ] || { echo "::error::move this workflow's judge and hive.yml's two commits together"; exit 1; }
+          done
+      - name: The tip, copied without its repository (the judge refuses a tree that is one)
         run: |
-          mkdir tip
-          git -C project archive HEAD | tar -x -C tip
+          cp -a project tip
+          rm -rf tip/.git
       - name: The corpus and the glue, written again (in containers without network)
         run: |
           docker build -q -t bee-tcpdump-corpus tip/bee/corpus
@@ -71,6 +77,26 @@ jobs:
             --tmpfs /tmp:rw,exec,size=2g -e HOME=/tmp \
             --mount "type=bind,source=$GITHUB_WORKSPACE/tip,target=/src,readonly" --mount "type=bind,source=$GITHUB_WORKSPACE/ref,target=/out" \
             "$JUDGE_IMAGE" sh -c 'sh /src/bee/reference/build-reference && sh /src/bee/upstream-tests.sh /out/reference /out/generate /src'
+      - name: The rules on a unit's file refuse what they say (in the judge's image, without network)
+        run: |
+          unit=$(grep -v '^#' tip/harness/units.txt | awk 'NF == 4 { print $1; exit }')
+          for rule in word hash for fnpointer; do
+            rm -rf rules && cp -a tip rules
+            case $rule in
+              word) printf 'use std::fs;\n' ;;
+              hash) printf "pub const X: char = '\x23';\n" ;;
+              for) printf "pub type T = for/**/<'a> fn(&'a u8);\n" ;;
+              fnpointer) printf 'pub type F = fn (u8) -> u8;\n' ;;
+            esac > "rules/port/$unit.rs"
+            if docker run --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges --user 65534:65534 \
+                 --tmpfs /tmp:rw,size=64m --tmpfs /out:rw,exec,size=1g \
+                 --mount "type=bind,source=$GITHUB_WORKSPACE/rules,target=/src,readonly" "$JUDGE_IMAGE" \
+                 sh -c "printf '%064d' 0 | sh /src/bee/reference/build-unit $unit" 2> rule.err; then
+              echo "::error::build-unit took a unit's file its rule ($rule) refuses"; exit 1
+            fi
+            grep -q "build-unit: a unit's file may not" rule.err || { cat rule.err; echo "::error::build-unit failed on ($rule) for another reason"; exit 1; }
+            echo "the rule ($rule) refuses: $(grep "build-unit:" rule.err)"
+          done
       - name: The tip itself, unit by unit (the project's code runs only in the judge's containers, without network)
         run: |
           python3 -B - <<'EOF'
@@ -114,5 +140,23 @@ jobs:
           reason = said.get("reason", "")
           if code != 2 or said.get("step") != 2 or "the reference's build" not in reason or "a known failure" not in reason:
               failed.append("the known failure (a generator that does not build) was not told as it should be")
+          # A known refusal, through the judge's steps 4 to 8: the first unit's blank made to print nothing and return,
+          # a unit that builds and runs and prints what upstream's C does not.
+          wrong = os.path.join(here, "wrong")
+          shutil.copytree(tip, wrong, symlinks=True)
+          blank = open(os.path.join(tip, units[first]["blank"][0])).read()
+          assert 'panic!("the blank unit prints nothing")' in blank
+          with open(os.path.join(wrong, units[first]["files"][0]), "w") as f:
+              f.write(blank.replace('panic!("the blank unit prints nothing")', "Ok(())"))
+          report = os.path.join(reports, "wrong.json")
+          command = [sys.executable, "-B", os.path.join(here, "protocol/tools/judge/reference.py"), "--tip", tip,
+                     "--candidate", wrong, "--unit", first, "--budget", str(budget), "--workdir", work, "--json", report]
+          for path in units[first]["files"]:
+              command += ["--task-file", path]
+          code = subprocess.run(command).returncode
+          said = json.load(open(report)) if os.path.exists(report) else {}
+          print(f"wrong unit: code {code}, step {said.get('step')}, {said.get('reason')}", flush=True)
+          if code != 1 or said.get("step") != 8 or "not the reference's" not in said.get("reason", ""):
+              failed.append("a unit that prints nothing was not refused at the comparison")
           sys.exit("the judge check failed: " + "; ".join(failed) if failed else 0)
           EOF

@@ -8,8 +8,13 @@
 #    reference just printed it, every test run once.
 # (BEE_SRC and BEE_OUT name other folders than /src and /out: bee/check.sh gives them, the judge does not.)
 set -eu
+LC_ALL=C
+export LC_ALL
 src="${BEE_SRC:-/src}" out="${BEE_OUT:-/out}"
-work=$(mktemp -d)
+# The work folder lies in /out, which the judge bounds by the manifest's output_mb: its containers' /tmp is small.
+work="$out/.work"
+rm -rf "$work"
+mkdir "$work"
 trap 'rm -rf "$work"' EXIT
 jobs=$(nproc 2>/dev/null || echo 2)
 [ "$jobs" -le 8 ] || jobs=8
