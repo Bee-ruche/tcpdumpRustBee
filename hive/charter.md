@@ -52,10 +52,9 @@ A unit accepted by the judge: a task asks one unit, with the option `unit` namin
    candidate must be its member's own work, a port of the C file its task names. Copying from another Rust packet
    parser is not allowed (the simplest rule to hold: a unit that prints byte for byte what tcpdump prints has nothing
    to take from a parser that prints otherwise).
-4. **Opening.** By invitation, as blackboxBee: `members.only` the founder's account and his machine account
-   BeeRucheAgent (the first bee) for now, 5 deals a day, 10 active members at most, 2 hours' wait after a refusal.
-   `members.min_account_age_days` is 30 while BeeRucheAgent (created 27 October 2026) is a member; it goes back to 90
-   when the project opens to others. Inviting anyone else is the founder's decision.
+4. **Opening.** By invitation, as blackboxBee: `members.only` the founder's account alone for now (the first bee),
+   5 deals a day, 10 active members at most, 2 hours' wait after a refusal. Inviting anyone else is the founder's
+   decision.
 5. **The worry about « AI rewrite slop ».** Nothing lands without the judge: upstream's own tests, and the
    differential runs, byte for byte; what the judge accepts lands on the branch `hive`, and `main` moves only once a
    maintainer has read it (README.md says it to the public).
