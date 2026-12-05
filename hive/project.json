@@ -4,7 +4,7 @@
  "repo": "Bee-ruche/tcpdumpRustBee",
  "branch": "hive",
  "published": "main",
- "paused": true,
+ "paused": false,
  "tasks": "hive/tasks.jsonl",
  "check": "",
  "protected": [
@@ -24,8 +24,7 @@
  "backoff_hours": 2,
  "deal_hours": 5,
  "members": {
-  "only": [72140, 348572748],
-  "min_account_age_days": 30,
+  "only": [72140],
   "deals_per_day": 5,
   "most_active": 10
  },
