@@ -17,3 +17,15 @@ vqp       print-vqp.c       vqp_print       bp_len
 ripng     print-ripng.c     ripng_print     bp_len
 ssh       print-ssh.c       ssh_print       bp_len
 igrp      print-igrp.c      igrp_print      bp_len
+ipcomp    print-ipcomp.c    ipcomp_print    bp
+tftp      print-tftp.c      tftp_print      bp_len
+kerberos  print-krb.c       krb_print       bp
+dvmrp     print-dvmrp.c     dvmrp_print     bp_len
+m3ua      print-m3ua.c      m3ua_print      bp_len
+rpki_rtr  print-rpki-rtr.c  rpki_rtr_print  bp_len
+vtp       print-vtp.c       vtp_print       bp_len
+aoe       print-aoe.c       aoe_print       bp_len
+rip       print-rip.c       rip_print       bp_len
+wb        print-wb.c        wb_print        bp_len
+cdp       print-cdp.c       cdp_print       bp_len
+stp       print-stp.c       stp_print       bp_len
