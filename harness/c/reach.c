@@ -191,3 +191,59 @@ void __wrap_stp_print(netdissect_options *ndo, const u_char *bp, u_int length)
     reached("stp", ndo, bp, (long)length);
     __real_stp_print(ndo, bp, length);
 }
+
+void __real_eigrp_print(netdissect_options *ndo, const u_char *bp, u_int length);
+void __wrap_eigrp_print(netdissect_options *ndo, const u_char *bp, u_int length)
+{
+    reached("eigrp", ndo, bp, (long)length);
+    __real_eigrp_print(ndo, bp, length);
+}
+
+void __real_lwres_print(netdissect_options *ndo, const u_char *bp, u_int length);
+void __wrap_lwres_print(netdissect_options *ndo, const u_char *bp, u_int length)
+{
+    reached("lwres", ndo, bp, (long)length);
+    __real_lwres_print(ndo, bp, length);
+}
+
+void __real_ptp_print(netdissect_options *ndo, const u_char *bp, u_int length);
+void __wrap_ptp_print(netdissect_options *ndo, const u_char *bp, u_int length)
+{
+    reached("ptp", ndo, bp, (long)length);
+    __real_ptp_print(ndo, bp, length);
+}
+
+void __real_slow_print(netdissect_options *ndo, const u_char *bp, u_int length);
+void __wrap_slow_print(netdissect_options *ndo, const u_char *bp, u_int length)
+{
+    reached("slow", ndo, bp, (long)length);
+    __real_slow_print(ndo, bp, length);
+}
+
+void __real_babel_print(netdissect_options *ndo, const u_char *bp, u_int length);
+void __wrap_babel_print(netdissect_options *ndo, const u_char *bp, u_int length)
+{
+    reached("babel", ndo, bp, (long)length);
+    __real_babel_print(ndo, bp, length);
+}
+
+void __real_sflow_print(netdissect_options *ndo, const u_char *bp, u_int length);
+void __wrap_sflow_print(netdissect_options *ndo, const u_char *bp, u_int length)
+{
+    reached("sflow", ndo, bp, (long)length);
+    __real_sflow_print(ndo, bp, length);
+}
+
+void __real_lmp_print(netdissect_options *ndo, const u_char *bp, u_int length);
+void __wrap_lmp_print(netdissect_options *ndo, const u_char *bp, u_int length)
+{
+    reached("lmp", ndo, bp, (long)length);
+    __real_lmp_print(ndo, bp, length);
+}
+
+void __real_pptp_print(netdissect_options *ndo, const u_char *bp);
+void __wrap_pptp_print(netdissect_options *ndo, const u_char *bp)
+{
+    reached("pptp", ndo, bp, -1);
+    __real_pptp_print(ndo, bp);
+}

@@ -26,7 +26,15 @@
     "rip": {"files": ["port/rip.rs"], "blank": ["harness/blank/rip.rs"], "cases": 2000, "case_bytes": 32768, "answer_bytes": 32768, "refuses": false},
     "wb": {"files": ["port/wb.rs"], "blank": ["harness/blank/wb.rs"], "cases": 2000, "case_bytes": 32768, "answer_bytes": 32768, "refuses": false},
     "cdp": {"files": ["port/cdp.rs"], "blank": ["harness/blank/cdp.rs"], "cases": 2000, "case_bytes": 32768, "answer_bytes": 32768, "refuses": false},
-    "stp": {"files": ["port/stp.rs"], "blank": ["harness/blank/stp.rs"], "cases": 2000, "case_bytes": 32768, "answer_bytes": 32768, "refuses": false}
+    "stp": {"files": ["port/stp.rs"], "blank": ["harness/blank/stp.rs"], "cases": 2000, "case_bytes": 32768, "answer_bytes": 32768, "refuses": false},
+    "eigrp": {"files": ["port/eigrp.rs"], "blank": ["harness/blank/eigrp.rs"], "cases": 2000, "case_bytes": 32768, "answer_bytes": 32768, "refuses": false},
+    "lwres": {"files": ["port/lwres.rs"], "blank": ["harness/blank/lwres.rs"], "cases": 2000, "case_bytes": 32768, "answer_bytes": 32768, "refuses": false},
+    "ptp": {"files": ["port/ptp.rs"], "blank": ["harness/blank/ptp.rs"], "cases": 2000, "case_bytes": 32768, "answer_bytes": 32768, "refuses": false},
+    "slow": {"files": ["port/slow.rs"], "blank": ["harness/blank/slow.rs"], "cases": 2000, "case_bytes": 32768, "answer_bytes": 32768, "refuses": false},
+    "babel": {"files": ["port/babel.rs"], "blank": ["harness/blank/babel.rs"], "cases": 2000, "case_bytes": 32768, "answer_bytes": 32768, "refuses": false},
+    "sflow": {"files": ["port/sflow.rs"], "blank": ["harness/blank/sflow.rs"], "cases": 2000, "case_bytes": 32768, "answer_bytes": 32768, "refuses": false},
+    "lmp": {"files": ["port/lmp.rs"], "blank": ["harness/blank/lmp.rs"], "cases": 2000, "case_bytes": 32768, "answer_bytes": 32768, "refuses": false},
+    "pptp": {"files": ["port/pptp.rs"], "blank": ["harness/blank/pptp.rs"], "cases": 2000, "case_bytes": 32768, "answer_bytes": 32768, "refuses": false}
   },
   "variants": 2,
   "runs": 2,
