@@ -62,10 +62,11 @@ A unit accepted by the judge: a task asks one unit, with the option `unit` namin
 ## The judge decides what can be a task
 
 The judge checks only the units it has (`bee/reference/project.json`, under `units`). On 9 December 2026 it checks
-twenty-four. Their values of the option `unit`, word for word: `msnlb`, `timed`, `dtp`, `hsrp`, `loopback`, `someip`,
+thirty-two. Their values of the option `unit`, word for word: `msnlb`, `timed`, `dtp`, `hsrp`, `loopback`, `someip`,
 `syslog`, `udld`, `vqp`, `ripng`, `ssh`, `igrp` (since 4 December), `ipcomp`, `tftp`, `kerberos` (the file
 `print-krb.c`, whose protocol tcpdump names « kerberos »), `dvmrp`, `m3ua`, `rpki_rtr` (the file `print-rpki-rtr.c`),
-`vtp`, `aoe`, `rip`, `wb`, `cdp`, `stp` (since 9 December). A unit's value is the protocol's name its C file gives
+`vtp`, `aoe`, `rip`, `wb`, `cdp`, `stp`, and in a second step `eigrp`, `lwres`, `ptp`, `slow`, `babel`, `sflow`, `lmp`,
+`pptp` (since 9 December). A unit's value is the protocol's name its C file gives
 tcpdump (`ndo->ndo_protocol`), which the glue sets as the C does. When the judge learns a new unit, its author adds the unit's value
 to this list, word for word. A value listed here that no task names yet is one the cutter may write a task for, on the
 file `port/<unit>.rs`.
@@ -77,8 +78,10 @@ task for a unit the judge has no unit for.**
 
 ## What comes next
 
-1. The other dissectors that call no other dissector (`ntp`, `eigrp`, `ptp`, `ldp`, `slow`, `cfm`, `babel`, …), each
-   once upstream's tests reach it, smallest first. Their C signatures may need new kinds in `harness/units.txt` (a
+1. The other dissectors that call no other dissector (`ntp`, `ldp`, `cfm`, …), each once upstream's tests reach it,
+   smallest first. `ntp` waits for its time format (`p_ntp_time`, in `ntp.c`), `ldp` for BGP's `decode_prefix4`;
+   `bfd`, `aodv`, `olsr` and `vrrp` take one argument more than the kinds have. `beep`, `carp`, `egp`, `mobile` and
+   `mpcp` are reached by no upstream test. Their C signatures may need new kinds in `harness/units.txt` (a
    pointer to a header struct, a return value). Three small ones reached by upstream's tests wait for a helper of
    tcpdump that `nd` does not reach yet: `ahcp` (its time format), `lisp` (`hex_print`), `zephyr`; `cnfp` is reached
    by no upstream test.

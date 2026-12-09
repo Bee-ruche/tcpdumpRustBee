@@ -29,3 +29,11 @@ rip       print-rip.c       rip_print       bp_len
 wb        print-wb.c        wb_print        bp_len
 cdp       print-cdp.c       cdp_print       bp_len
 stp       print-stp.c       stp_print       bp_len
+eigrp     print-eigrp.c     eigrp_print     bp_len
+lwres     print-lwres.c     lwres_print     bp_len
+ptp       print-ptp.c       ptp_print       bp_len
+slow      print-slow.c      slow_print      bp_len
+babel     print-babel.c     babel_print     bp_len
+sflow     print-sflow.c     sflow_print     bp_len
+lmp       print-lmp.c       lmp_print       bp_len
+pptp      print-pptp.c      pptp_print      bp
