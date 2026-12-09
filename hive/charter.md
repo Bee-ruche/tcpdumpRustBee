@@ -61,9 +61,12 @@ A unit accepted by the judge: a task asks one unit, with the option `unit` namin
 
 ## The judge decides what can be a task
 
-The judge checks only the units it has (`bee/reference/project.json`, under `units`). On 4 December 2026 it checks
-twelve. Their values of the option `unit`, word for word: `msnlb`, `timed`, `dtp`, `hsrp`, `loopback`, `someip`,
-`syslog`, `udld`, `vqp`, `ripng`, `ssh`, `igrp`. When the judge learns a new unit, its author adds the unit's value
+The judge checks only the units it has (`bee/reference/project.json`, under `units`). On 9 December 2026 it checks
+twenty-four. Their values of the option `unit`, word for word: `msnlb`, `timed`, `dtp`, `hsrp`, `loopback`, `someip`,
+`syslog`, `udld`, `vqp`, `ripng`, `ssh`, `igrp` (since 4 December), `ipcomp`, `tftp`, `kerberos` (the file
+`print-krb.c`, whose protocol tcpdump names « kerberos »), `dvmrp`, `m3ua`, `rpki_rtr` (the file `print-rpki-rtr.c`),
+`vtp`, `aoe`, `rip`, `wb`, `cdp`, `stp` (since 9 December). A unit's value is the protocol's name its C file gives
+tcpdump (`ndo->ndo_protocol`), which the glue sets as the C does. When the judge learns a new unit, its author adds the unit's value
 to this list, word for word. A value listed here that no task names yet is one the cutter may write a task for, on the
 file `port/<unit>.rs`.
 
@@ -74,9 +77,11 @@ task for a unit the judge has no unit for.**
 
 ## What comes next
 
-1. The other dissectors that call no other dissector (about 86 in tcpdump 4.99.7: `rpki-rtr`, `bfd`, `vtp`, `aoe`,
-   `stp`, `cdp`, `ntp`, `rip`, `eigrp`, `aodv`, …), each once upstream's tests reach it, smallest first. Their C
-   signatures may need new kinds in `harness/units.txt` (a pointer to a header struct, a return value).
+1. The other dissectors that call no other dissector (`ntp`, `eigrp`, `ptp`, `ldp`, `slow`, `cfm`, `babel`, …), each
+   once upstream's tests reach it, smallest first. Their C signatures may need new kinds in `harness/units.txt` (a
+   pointer to a header struct, a return value). Three small ones reached by upstream's tests wait for a helper of
+   tcpdump that `nd` does not reach yet: `ahcp` (its time format), `lisp` (`hex_print`), `zephyr`; `cnfp` is reached
+   by no upstream test.
 2. Dissectors that call other dissectors (`ether_print`, `ip_print`): a C call made from Rust must come back to Rust
    even when the callee truncates, which needs a trampoline in `harness/c/shim.c` (setjmp around the call) before
    any such unit; the judge's author writes it first.

@@ -107,3 +107,87 @@ void __wrap_igrp_print(netdissect_options *ndo, const u_char *bp, u_int length)
     reached("igrp", ndo, bp, (long)length);
     __real_igrp_print(ndo, bp, length);
 }
+
+void __real_ipcomp_print(netdissect_options *ndo, const u_char *bp);
+void __wrap_ipcomp_print(netdissect_options *ndo, const u_char *bp)
+{
+    reached("ipcomp", ndo, bp, -1);
+    __real_ipcomp_print(ndo, bp);
+}
+
+void __real_tftp_print(netdissect_options *ndo, const u_char *bp, u_int length);
+void __wrap_tftp_print(netdissect_options *ndo, const u_char *bp, u_int length)
+{
+    reached("tftp", ndo, bp, (long)length);
+    __real_tftp_print(ndo, bp, length);
+}
+
+void __real_krb_print(netdissect_options *ndo, const u_char *bp);
+void __wrap_krb_print(netdissect_options *ndo, const u_char *bp)
+{
+    reached("kerberos", ndo, bp, -1);
+    __real_krb_print(ndo, bp);
+}
+
+void __real_dvmrp_print(netdissect_options *ndo, const u_char *bp, u_int length);
+void __wrap_dvmrp_print(netdissect_options *ndo, const u_char *bp, u_int length)
+{
+    reached("dvmrp", ndo, bp, (long)length);
+    __real_dvmrp_print(ndo, bp, length);
+}
+
+void __real_m3ua_print(netdissect_options *ndo, const u_char *bp, u_int length);
+void __wrap_m3ua_print(netdissect_options *ndo, const u_char *bp, u_int length)
+{
+    reached("m3ua", ndo, bp, (long)length);
+    __real_m3ua_print(ndo, bp, length);
+}
+
+void __real_rpki_rtr_print(netdissect_options *ndo, const u_char *bp, u_int length);
+void __wrap_rpki_rtr_print(netdissect_options *ndo, const u_char *bp, u_int length)
+{
+    reached("rpki_rtr", ndo, bp, (long)length);
+    __real_rpki_rtr_print(ndo, bp, length);
+}
+
+void __real_vtp_print(netdissect_options *ndo, const u_char *bp, u_int length);
+void __wrap_vtp_print(netdissect_options *ndo, const u_char *bp, u_int length)
+{
+    reached("vtp", ndo, bp, (long)length);
+    __real_vtp_print(ndo, bp, length);
+}
+
+void __real_aoe_print(netdissect_options *ndo, const u_char *bp, u_int length);
+void __wrap_aoe_print(netdissect_options *ndo, const u_char *bp, u_int length)
+{
+    reached("aoe", ndo, bp, (long)length);
+    __real_aoe_print(ndo, bp, length);
+}
+
+void __real_rip_print(netdissect_options *ndo, const u_char *bp, u_int length);
+void __wrap_rip_print(netdissect_options *ndo, const u_char *bp, u_int length)
+{
+    reached("rip", ndo, bp, (long)length);
+    __real_rip_print(ndo, bp, length);
+}
+
+void __real_wb_print(netdissect_options *ndo, const u_char *bp, u_int length);
+void __wrap_wb_print(netdissect_options *ndo, const u_char *bp, u_int length)
+{
+    reached("wb", ndo, bp, (long)length);
+    __real_wb_print(ndo, bp, length);
+}
+
+void __real_cdp_print(netdissect_options *ndo, const u_char *bp, u_int length);
+void __wrap_cdp_print(netdissect_options *ndo, const u_char *bp, u_int length)
+{
+    reached("cdp", ndo, bp, (long)length);
+    __real_cdp_print(ndo, bp, length);
+}
+
+void __real_stp_print(netdissect_options *ndo, const u_char *bp, u_int length);
+void __wrap_stp_print(netdissect_options *ndo, const u_char *bp, u_int length)
+{
+    reached("stp", ndo, bp, (long)length);
+    __real_stp_print(ndo, bp, length);
+}
