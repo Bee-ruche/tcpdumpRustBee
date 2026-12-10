@@ -48,6 +48,14 @@ A unit accepted by the judge: a task asks one unit, with the option `unit` namin
      (41 more tests) are not read yet; among them 10 need libcrypto, which the judge's image lacks (ESP, IKEv2,
      ISAKMP, BGP over SSL: `-E`, `-M`), and 8 the SMB printer of a particular build. TESTLIST's 606 are all taken
      (`harness/corpus/TESTS.md`). A unit must be reached by at least one upstream test to have a task.
+   - **The maintainers' private check, before each publication.** The judge draws its cases anew at each judgement
+     and keeps no private file of cases, so the private check is fresh draws of the maintainers' own: the integrated
+     commit's diff read whole against the unit's C file; then, in a container of their own with no network, three
+     judgements of the hive's reference judge on the hive's tip (`--tip <tip> --candidate <tip>`), each drawing its
+     seed anew from the system's randomness and comparing 8000 answers, 24000 in all, three times what one
+     judgement compares; then `bee/check.sh <unit>` (two builds, 2000 cases drawn anew for each, and the 606 upstream
+     tests); and `hive.py notes` for the sources the candidate names. Any difference fails it, and nothing is
+     published.
 3. **Licence.** The port is BSD-3-Clause, as tcpdump is; `upstream/` and `libpcap/` keep their notices unchanged. A
    candidate must be its member's own work, a port of the C file its task names. Copying from another Rust packet
    parser is not allowed (the simplest rule to hold: a unit that prints byte for byte what tcpdump prints has nothing
