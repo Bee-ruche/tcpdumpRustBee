@@ -35,7 +35,7 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           repository: Bee-ruche/hive
-          ref: c3b4d25beffadc3bcdac04844e98f33c1044ccf1
+          ref: 64d0e9eb0edb8908c5f6b7521a560a5be7a3fabd
           path: protocol
           persist-credentials: false
       - name: The judge is the one the project's run names
