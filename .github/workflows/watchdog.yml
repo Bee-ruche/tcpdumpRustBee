@@ -4,9 +4,10 @@
 # has been due longer than alarm_hours (hive/controller.json on the default branch, 6 when it says nothing), or when no
 # run wrote the feed for that long. It is not a job of the run's caller: it goes on when runs fail or stop, and when
 # the architect's controller is dead (the machine off, Docker down, no tokens left).
-# Copied to the project's .github/workflows/watchdog.yml, on its default branch, with the forty zeros replaced by the
-# commit of Bee-ruche/hive's main the project runs (the same commit as both uses lines of hive.yml: a new pin changes
-# the three together; forty zeros name no commit, and nothing runs until one is written there). It runs on the
+# Copied to the project's .github/workflows/watchdog.yml, on its default branch, with the forty zeros of its COMMIT: line
+# (the one place the file holds them; its guard names none) replaced by the commit of Bee-ruche/hive's main the project
+# runs (the same commit as both uses lines of hive.yml: a new pin changes the three together; forty zeros name no
+# commit, and nothing runs until one is written there). It runs on the
 # project's default branch alone: its first step fails on any other ref, loudly, never skipped in silence. A caller
 # that also has the signal's job (signal.yml) takes it out: two writers of one issue, and this job fails while that one
 # is there. Its token writes the repository's issues, nothing else. The token reaches one step alone, which runs
@@ -37,7 +38,7 @@ jobs:
     steps:
       - name: On the project's default branch alone, the hive's code at the commit this project runs, a commit of Bee-ruche/hive's main (no token)
         env:
-          COMMIT: "c3b4d25beffadc3bcdac04844e98f33c1044ccf1"
+          COMMIT: "64d0e9eb0edb8908c5f6b7521a560a5be7a3fabd"
           REPOSITORY: ${{ github.repository }}
           REF: ${{ github.ref }}
         run: |
@@ -47,7 +48,7 @@ jobs:
             echo "::error::this workflow runs on the project's default branch alone (${default:-not read}), not on $REF"
             exit 1
           fi
-          if ! [[ "$COMMIT" =~ ^[0-9a-f]{40}$ ]] || [ "$COMMIT" = 0000000000000000000000000000000000000000 ]; then
+          if ! [[ "$COMMIT" =~ ^[0-9a-f]{40}$ ]] || [[ "$COMMIT" =~ ^0+$ ]]; then
             echo "::error::write the commit of Bee-ruche/hive's main this project runs in place of the forty zeros"
             exit 1
           fi
