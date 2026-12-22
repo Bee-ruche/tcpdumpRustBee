@@ -247,3 +247,38 @@ void __wrap_pptp_print(netdissect_options *ndo, const u_char *bp)
     reached("pptp", ndo, bp, -1);
     __real_pptp_print(ndo, bp);
 }
+
+void __real_tipc_print(netdissect_options *ndo, const u_char *bp, u_int length, u_int ttl);
+void __wrap_tipc_print(netdissect_options *ndo, const u_char *bp, u_int length, u_int ttl)
+{
+    reached("tipc", ndo, bp, (long)length);
+    __real_tipc_print(ndo, bp, length, ttl);
+}
+
+void __real_resp_print(netdissect_options *ndo, const u_char *bp, u_int length);
+void __wrap_resp_print(netdissect_options *ndo, const u_char *bp, u_int length)
+{
+    reached("resp", ndo, bp, (long)length);
+    __real_resp_print(ndo, bp, length);
+}
+
+void __real_bootp_print(netdissect_options *ndo, const u_char *bp, u_int length);
+void __wrap_bootp_print(netdissect_options *ndo, const u_char *bp, u_int length)
+{
+    reached("bootp", ndo, bp, (long)length);
+    __real_bootp_print(ndo, bp, length);
+}
+
+void __real_lldp_print(netdissect_options *ndo, const u_char *bp, u_int length);
+void __wrap_lldp_print(netdissect_options *ndo, const u_char *bp, u_int length)
+{
+    reached("lldp", ndo, bp, (long)length);
+    __real_lldp_print(ndo, bp, length);
+}
+
+void __real_arp_print(netdissect_options *ndo, const u_char *bp, u_int length, u_int ttl);
+void __wrap_arp_print(netdissect_options *ndo, const u_char *bp, u_int length, u_int ttl)
+{
+    reached("arp", ndo, bp, (long)length);
+    __real_arp_print(ndo, bp, length, ttl);
+}
