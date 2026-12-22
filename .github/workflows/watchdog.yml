@@ -38,7 +38,7 @@ jobs:
     steps:
       - name: On the project's default branch alone, the hive's code at the commit this project runs, a commit of Bee-ruche/hive's main (no token)
         env:
-          COMMIT: "64d0e9eb0edb8908c5f6b7521a560a5be7a3fabd"
+          COMMIT: "66b7b4328b10896d8d63e772b214cf03ed3e3e51"
           REPOSITORY: ${{ github.repository }}
           REF: ${{ github.ref }}
         run: |
