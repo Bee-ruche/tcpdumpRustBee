@@ -10,6 +10,10 @@
  *     (bits flipped, bytes and 16-bit fields overwritten, the capture cut short, bytes added), alone or after the
  *     packets before it in its test, with tcpdump's flags drawn; a packet that reaches it unmutated, with flags
  *     drawn; and a packet of any upstream test (the rest of tcpdump, around the unit, must print as before).
+ *  3. for a unit that has a shape (harness/c/shapes.h), half of the drawn cases: one to three packets built from
+ *     nothing for the unit's protocol, their types drawn and their lengths agreeing, some then mutated as above.
+ * A packet larger than any case is not left out: its capture is cut to what a case holds, its length on the wire
+ * kept, as a smaller snapshot length would have captured it.
  * Each drawn case is first run by the reference (/ref/reference --one, built with AddressSanitizer): a case on
  * which upstream's C itself fails (a crash, a sanitizer's report, no end within two seconds) is drawn again. The
  * fixed and the drawn cases are shuffled together.
@@ -130,6 +134,10 @@ static void load_reach(const char *unit)
     }
 }
 
+#include "shapes.h"
+
+static const struct shape *shape;                   /* the unit's, or NULL */
+
 /* ------------------------------------------------------------------ cases */
 
 struct buffer { uint8_t *data; size_t len, cap; };
@@ -203,6 +211,16 @@ static int reference_takes(const uint8_t *c, size_t n)
     return WIFEXITED(status) && WEXITSTATUS(status) == 0;
 }
 
+/* A fixed case is upstream's own, on which the reference ends well; one with a cut packet is asked first. */
+static void keep_fixed(const uint8_t *c, size_t n, int cut)
+{
+    if (cut && !reference_takes(c, n)) {
+        fprintf(stderr, "generate: a fixed case with a cut packet is left out: upstream's C fails on it\n");
+        return;
+    }
+    keep(c, n);
+}
+
 /* The fixed cases: every test that reaches the unit, in pieces of consecutive packets that fit a case. */
 static void fixed_cases(void)
 {
@@ -219,23 +237,28 @@ static void fixed_cases(void)
             if (points[i].test == t)
                 reaches[points[i].packet] = 1;
         struct buffer piece = {0};
-        int reached = 0;
+        int reached = 0, cut = 0;
         add(&piece, tests[t].header, CASE_HEADER);
         for (uint32_t k = 0; k < tests[t].count; k++) {
             struct packet *pk = &tests[t].packets[k];
-            if (CASE_HEADER + pk->size > CASE_MAX)
-                continue;                       /* a packet larger than any case: not taken */
-            if (piece.len > CASE_HEADER && piece.len + pk->size > CASE_HEADER + PIECE_MAX) {
+            uint32_t size = pk->size;
+            if (CASE_HEADER + size > CASE_MAX)      /* a packet larger than any case: its capture cut */
+                size = CASE_MAX - CASE_HEADER;
+            if (piece.len > CASE_HEADER && piece.len + size > CASE_HEADER + PIECE_MAX) {
                 if (reached)
-                    keep(piece.data, piece.len);
+                    keep_fixed(piece.data, piece.len, cut);
                 piece.len = CASE_HEADER;
-                reached = 0;
+                reached = cut = 0;
             }
-            add(&piece, pk->at, pk->size);
+            add(&piece, pk->at, size);
+            if (size < pk->size) {
+                put32(piece.data + piece.len - size + 20, size - CASE_PACKET);
+                cut = 1;
+            }
             reached |= reaches[k];
         }
         if (reached)
-            keep(piece.data, piece.len);
+            keep_fixed(piece.data, piece.len, cut);
         free(piece.data);
     }
     free(reaches);
@@ -356,9 +379,41 @@ static void mutate(uint8_t *packet, uint32_t *caplen, uint32_t *len, uint32_t fr
         *len = *caplen + below(1500);
 }
 
+/* One drawn case of made packets into `out`: a test's header with flags drawn, then the unit's shape, one packet or a
+ * few; some mutated from the unit's first byte on. */
+static void draw_made(struct buffer *out)
+{
+    static struct made_packet m;
+    uint8_t header[CASE_HEADER];
+    memcpy(header, tests[points[below(point_count)].test].header, CASE_HEADER);
+    draw_flags(header);
+    header[16] = 0;                                      /* no -T: the port and the type say the protocol */
+    out->len = 0;
+    add(out, header, CASE_HEADER);
+    for (int i = chance(85) ? 1 : 2 + (int)below(2); i > 0; i--) {
+        shape->make(&m);
+        uint32_t caplen = m.n, len = m.n;
+        if (chance(20))
+            mutate(m.b, &caplen, &len, m.from, sizeof m.b);
+        uint8_t head[CASE_PACKET];
+        put32(head, m.linktype);
+        put32(head + 4, below(2000000000u));
+        put32(head + 8, 0);
+        put32(head + 12, below(1000000));
+        put32(head + 16, len);
+        put32(head + 20, caplen);
+        add(out, head, CASE_PACKET);
+        add(out, m.b, caplen);
+    }
+}
+
 /* One drawn case into `out`. */
 static void draw_case(struct buffer *out)
 {
+    if (shape != NULL && chance(50)) {
+        draw_made(out);
+        return;
+    }
     static uint8_t packet[CASE_MAX];
     int what = (int)below(100);
     struct point pt;
@@ -576,6 +631,9 @@ int main(int argc, char **argv)
     }
     load_corpus();
     load_reach(argv[1]);
+    for (size_t i = 0; i < sizeof shapes / sizeof shapes[0]; i++)
+        if (strcmp(shapes[i].unit, argv[1]) == 0)
+            shape = &shapes[i];
     if (point_count == 0)
         fail("no upstream test reaches this unit");
     made = calloc((size_t)count, sizeof *made);
