@@ -491,6 +491,8 @@ static void make_lldp(struct made_packet *m)
             m_random(m, below(16));
             break;
         }
+        if (type == 127 && chance(8))                       /* cut short, its length agreeing */
+            m->n = at + 2 + below(m->n - at - 2 + 1);
         tlv_close(m, at, type);
     }
     if (chance(85))
