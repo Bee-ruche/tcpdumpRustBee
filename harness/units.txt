@@ -39,7 +39,6 @@ lmp       print-lmp.c       lmp_print       bp_len
 pptp      print-pptp.c      pptp_print      bp
 tipc      print-tipc.c      tipc_print      bp_len_ttl
 resp      print-resp.c      resp_print      bp_len
-telnet    print-telnet.c    telnet_print    bp_len
 bootp     print-bootp.c     bootp_print     bp_len
 lldp      print-lldp.c      lldp_print      bp_len
 arp       print-arp.c       arp_print       bp_len_ttl

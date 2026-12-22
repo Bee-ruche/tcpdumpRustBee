@@ -262,13 +262,6 @@ void __wrap_resp_print(netdissect_options *ndo, const u_char *bp, u_int length)
     __real_resp_print(ndo, bp, length);
 }
 
-void __real_telnet_print(netdissect_options *ndo, const u_char *bp, u_int length);
-void __wrap_telnet_print(netdissect_options *ndo, const u_char *bp, u_int length)
-{
-    reached("telnet", ndo, bp, (long)length);
-    __real_telnet_print(ndo, bp, length);
-}
-
 void __real_bootp_print(netdissect_options *ndo, const u_char *bp, u_int length);
 void __wrap_bootp_print(netdissect_options *ndo, const u_char *bp, u_int length)
 {

@@ -70,11 +70,11 @@ A unit accepted by the judge: a task asks one unit, with the option `unit` namin
 ## The judge decides what can be a task
 
 The judge checks only the units it has (`bee/reference/project.json`, under `units`). On 22 December 2026 it checks
-thirty-eight. Their values of the option `unit`, word for word: `msnlb`, `timed`, `dtp`, `hsrp`, `loopback`, `someip`,
+thirty-seven. Their values of the option `unit`, word for word: `msnlb`, `timed`, `dtp`, `hsrp`, `loopback`, `someip`,
 `syslog`, `udld`, `vqp`, `ripng`, `ssh`, `igrp` (since 4 December), `ipcomp`, `tftp`, `kerberos` (the file
 `print-krb.c`, whose protocol tcpdump names « kerberos »), `dvmrp`, `m3ua`, `rpki_rtr` (the file `print-rpki-rtr.c`),
 `vtp`, `aoe`, `rip`, `wb`, `cdp`, `stp`, and in a second step `eigrp`, `lwres`, `ptp`, `slow`, `babel`, `sflow`, `lmp`,
-`pptp` (since 9 December), and in a third step `tipc`, `resp`, `telnet`, `arp`, `bootp`, `lldp` (since 22
+`pptp` (since 9 December), and in a third step `tipc`, `resp`, `arp`, `bootp`, `lldp` (since 22
 December). A unit's value is the protocol's name its C file gives
 tcpdump (`ndo->ndo_protocol`), which the glue sets as the C does. When the judge learns a new unit, its author adds the unit's value
 to this list, word for word. A value listed here that no task names yet is one the cutter may write a task for, on the
@@ -98,6 +98,8 @@ task for a unit the judge has no unit for.**
    even when the callee truncates, which needs a trampoline in `harness/c/shim.c` (setjmp around the call) before
    any such unit; the judge's author writes it first. `igmp` (DVMRP and PIMv1), `ipx` (EIGRP and IPX NetBIOS),
    `ospf6` (the LSA printers of `print-ospf.c`) and `radius` (EAP, and time formats of `ntp.c` and `ctime`) wait for it.
+   `telnet` waits for an upstream packet that fits a case: the one test that reaches it holds a packet larger than any
+   case, so no draw would take it whole.
 3. tcpdump's shared helpers (`util-print.c`, `addrtoname.c`) stay in C, reached through `nd`.
 
 The cutter names to the architect what it sees missing, and writes a task only for a unit listed above.
