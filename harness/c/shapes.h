@@ -603,6 +603,425 @@ static void make_rpki_rtr(struct made_packet *m)
     m_set16(m, 16, m->n - 14);
 }
 
+/* ------------------------------------------------------------------ LWRES, the slow protocols, EIGRP, LMP, WB, DVMRP */
+
+/* Ethernet and IPv4 around what follows; m_ip_end() sets the length and the checksum. */
+static void m_ip(struct made_packet *m, uint32_t protocol)
+{
+    m_ethernet(m, 0x0800);
+    m8(m, 0x45); m8(m, 0); m16(m, 0); m32(m, (uint32_t)next64() & 0xffff0000u);
+    m8(m, 1 + below(255)); m8(m, protocol); m16(m, 0);
+    m_random(m, 8);
+    m->from = m->n;
+}
+
+/* Now and then the unit's bytes end early, wherever that is. */
+static void m_short(struct made_packet *m)
+{
+    if (chance(7))
+        m->n = m->from + below(m->n - m->from + 1);
+}
+
+static void m_ip_end(struct made_packet *m)
+{
+    uint32_t sum = 0;
+    m_set16(m, 16, m->n - 14);
+    for (uint32_t i = 14; i < 34; i += 2)
+        sum += (uint32_t)m->b[i] << 8 | m->b[i + 1];
+    while (sum >> 16)
+        sum = (sum & 0xffff) + (sum >> 16);
+    m_set16(m, 24, chance(95) ? ~sum & 0xffff : sum);
+}
+
+/* A count of things that follow: mostly the number written. */
+static uint32_t m_count(uint32_t n)
+{
+    return chance(92) ? n : n + 1 + below(5);
+}
+
+/* A name of a said length, mostly ended by a NUL. */
+static void m_lwres_name(struct made_packet *m)
+{
+    uint32_t n = below(14);
+    m16(m, chance(94) ? n : n + 1 + below(30));
+    m_text(m, n);
+    m8(m, chance(90) ? 0 : 1 + below(255));
+}
+
+/* A name without its length in front: its length was written earlier, at `at`. */
+static void m_lwres_named(struct made_packet *m, uint32_t at)
+{
+    uint32_t n = below(14);
+    m_set16(m, at, chance(94) ? n : n + 1 + below(30));
+    m_text(m, n);
+    m8(m, chance(90) ? 0 : 1 + below(255));
+}
+
+static void m_lwres_address(struct made_packet *m)
+{
+    uint32_t family = chance(45) ? 1 : chance(80) ? 2 : below(9);
+    uint32_t n = chance(80) ? (family == 1 ? 4 : family == 2 ? 16 : below(8)) : below(20);
+    m32(m, family);
+    m16(m, n);
+    m_random(m, n);
+}
+
+static void m_lwres_class_type(struct made_packet *m)
+{
+    m16(m, chance(70) ? 1 : chance(70) ? 1 + below(5) : (uint32_t)next64());
+    m16(m, chance(80) ? 1 + below(52) : (uint32_t)next64());
+}
+
+static void make_lwres(struct made_packet *m)
+{
+    static const uint16_t ops[] = {0, 1, 2, 3};
+    uint32_t op = PICK(ops, 16), at, a, b;
+    int response = chance(55);
+    uint32_t opcode = op == 0 ? 0 : 0x00010000u + op;
+    m_udp(m, response ? 921 : 1024 + below(60000), response ? 1024 + below(60000) : 921);
+    at = m->n;
+    m32(m, 0);
+    m16(m, chance(92) ? 0 : 1 + below(3));
+    m16(m, (uint32_t)response | (chance(10) ? (uint32_t)next64() & 0xfffe : 0));
+    m32(m, (uint32_t)next64()); m32(m, opcode); m32(m, chance(70) ? 0 : (uint32_t)next64());
+    m32(m, below(65536)); m16(m, (uint32_t)next64()); m16(m, (uint32_t)next64());
+    if (op == 0) {
+        m16(m, below(20));
+        m_random(m, below(8));
+    } else if (!response) {
+        m32(m, (uint32_t)next64() & (chance(70) ? 3 : 0xffffffffu));
+        if (op == 1) {
+            m32(m, chance(85) ? below(4) : (uint32_t)next64());
+            m_lwres_name(m);
+        } else if (op == 2)
+            m_lwres_address(m);
+        else {
+            m_lwres_class_type(m);
+            m_lwres_name(m);
+        }
+    } else if (op == 1) {
+        uint32_t where;
+        m32(m, (uint32_t)next64() & (chance(70) ? 3 : 0xffffffffu));
+        a = below(4); b = below(4);
+        m16(m, m_count(a)); m16(m, m_count(b));
+        where = m->n; m16(m, 0);
+        m_lwres_named(m, where);
+        while (a--)
+            m_lwres_name(m);
+        while (b--)
+            m_lwres_address(m);
+    } else if (op == 2) {
+        uint32_t where;
+        m32(m, (uint32_t)next64() & (chance(70) ? 3 : 0xffffffffu));
+        a = below(4);
+        m16(m, m_count(a));
+        where = m->n; m16(m, 0);
+        m_lwres_named(m, where);
+        while (a--)
+            m_lwres_name(m);
+    } else {
+        m32(m, (uint32_t)next64() & (chance(70) ? 3 : 0xffffffffu));
+        m_lwres_class_type(m);
+        m32(m, chance(50) ? below(100000) : (uint32_t)next64());
+        a = below(4); b = below(3);
+        m16(m, m_count(a)); m16(m, m_count(b));
+        m_lwres_name(m);
+        for (uint32_t i = a + b; i > 0; i--) {
+            uint32_t n = below(12);
+            m16(m, chance(95) ? n : n + 1 + below(30));
+            m_random(m, n);
+        }
+    }
+    if (chance(8))
+        m_random(m, 1 + below(8));                          /* bytes after the message */
+    m_short(m);
+    a = chance(90) ? m->n - at : below(200);
+    m_set16(m, at, 0);
+    m_set16(m, at + 2, a);
+    m_udp_end(m);
+}
+
+/* A type and a length that counts them: mostly the length the type calls for, the bytes agreeing with it. */
+static void m_slow_tlv(struct made_packet *m, uint32_t type, uint32_t usual)
+{
+    uint32_t n = chance(85) ? usual : chance(20) ? below(2) : 2 + below(usual + 6);
+    m8(m, type);
+    m8(m, chance(96) ? n : below(256));
+    m_random(m, n > 2 ? n - 2 : 0);
+}
+
+static void make_slow(struct made_packet *m)
+{
+    uint32_t subtype = chance(92) ? 1 + below(3) : below(256);
+    m_ethernet(m, 0x8809);
+    m8(m, subtype);
+    if (subtype == 1 || subtype == 2) {
+        m8(m, chance(94) ? 1 : below(256));
+        for (uint32_t i = 1 + below(4); i > 0; i--) {
+            uint32_t type = chance(85) ? 1 + below(subtype == 1 ? 3 : 1) : below(8);
+            m_slow_tlv(m, type, subtype == 2 ? 16 : type == 3 ? 16 : 20);
+        }
+        if (chance(70)) {
+            m8(m, 0); m8(m, 0);
+        }
+    } else if (subtype == 3) {
+        static const uint16_t codes[] = {0, 0, 0, 1, 1, 1, 2, 3, 4, 4, 0xfe};
+        uint32_t code = PICK(codes, 256);
+        m16(m, (uint32_t)next64() & (chance(80) ? 0x7f : 0xffff));
+        m8(m, code);
+        if (code == 0 || code == 1) {
+            if (code == 1)
+                m16(m, (uint32_t)next64());
+            for (uint32_t i = 1 + below(3); i > 0; i--) {
+                uint32_t type = chance(85) ? 1 + below(code == 0 ? 2 : 4) : chance(50) ? 0xfe : below(256);
+                m_slow_tlv(m, type, code == 0 ? 16 : 40);
+            }
+            if (chance(60)) {
+                m8(m, 0); m8(m, 0);
+            }
+        } else if (code == 4)
+            m8(m, chance(85) ? below(4) : below(256));
+        else
+            m_random(m, below(24));
+    } else
+        m_random(m, below(40));
+    m_short(m);
+}
+
+static void make_eigrp(struct made_packet *m)
+{
+    static const uint16_t opcodes[] = {1, 3, 4, 5, 6, 7};
+    static const uint16_t types[] = {1, 2, 3, 4, 5, 0x102, 0x102, 0x103, 0x103, 0x202, 0x202, 0x203, 0x203,
+                                     0x204, 0x302, 0x303};
+    m_ip(m, 88);
+    m8(m, chance(95) ? 2 : below(256));
+    m8(m, PICK(opcodes, 256));
+    m16(m, (uint32_t)next64());
+    m32(m, chance(60) ? below(16) : (uint32_t)next64());
+    m32(m, (uint32_t)next64()); m32(m, chance(50) ? 0 : (uint32_t)next64());
+    m16(m, chance(70) ? 0 : (uint32_t)next64()); m16(m, (uint32_t)next64());
+    for (uint32_t i = below(5); i > 0; i--) {
+        uint32_t type = PICK(types, 65536), at = m->n, n;
+        m16(m, type); m16(m, 0);
+        if (type == 0x102 || type == 0x103) {               /* a route: its metric, then a prefix and its width */
+            uint32_t width = chance(90) ? below(33) : below(256);
+            m32(m, chance(25) ? 0 : (uint32_t)next64());
+            if (type == 0x103) {
+                m_random(m, 12);
+                m32(m, (uint32_t)next64()); m16(m, 0);
+                m8(m, chance(80) ? below(13) : below(256));
+                m8(m, (uint32_t)next64());
+            }
+            m_random(m, 14);
+            m8(m, width);
+            m_random(m, width <= 32 ? (width + 7) / 8 + !width : below(5));
+        } else if (type == 0x202 || type == 0x203) {
+            m32(m, chance(25) ? 0 : (uint32_t)next64());
+            if (type == 0x203) {
+                m_random(m, 8);
+                m32(m, (uint32_t)next64());
+                m8(m, chance(80) ? below(13) : below(256));
+                m8(m, (uint32_t)next64()); m16(m, (uint32_t)next64());
+            }
+            m_random(m, 20);
+        } else
+            m_random(m, type == 1 ? 8 : type == 4 ? 4 : type == 0x204 ? 8 : below(20));
+        if (chance(10))                                     /* cut short, its length agreeing */
+            m->n = at + 4 + below(m->n - at - 4 + 1);
+        n = m->n - at;
+        m_set16(m, at + 2, chance(95) ? n : below(64));
+    }
+    m_short(m);
+    m_ip_end(m);
+}
+
+/* An LMP object's bytes: the size its class and type call for, made of small values and addresses alike. */
+static void m_lmp_words(struct made_packet *m, uint32_t n)
+{
+    for (uint32_t i = 0; i + 4 <= n; i += 4)
+        m32(m, chance(40) ? below(16) : (uint32_t)next64());
+}
+
+static void m_lmp_object(struct made_packet *m)
+{
+    static const uint16_t classes[] = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 11, 12, 12, 12, 13, 13, 14, 20, 20, 51,
+                                       51, 51};
+    uint32_t class = PICK(classes, 256), type, n = 4, at = m->n, subobjects = 0;
+    switch (class) {
+    case 3: case 4:
+        type = 1 + below(6); n = type == 3 || type == 4 ? 16 : 4; break;
+    case 1: case 2: case 5: type = 1 + below(2); break;
+    case 7: type = 1; n = 8; break;
+    case 8: type = 1; n = 20; break;
+    case 11: type = 1 + below(3); n = type == 2 ? 36 : 12; break;
+    case 12: type = 1 + below(3); n = type == 2 ? 36 : 12; subobjects = below(4); break;
+    case 13: type = 1 + below(3); n = (type == 2 ? 20 : 8) * below(4); break;
+    case 14: type = 1 + below(3); n = (type == 2 ? 16 : 4) * below(4); break;
+    case 20: type = 1 + below(2); break;
+    case 51: type = 1 + below(4); n = type == 2 ? 16 : type == 3 ? 8 : 4; break;
+    default: type = 1; break;
+    }
+    if (chance(6))
+        type = below(128);
+    if (chance(10))
+        n = 4 * below(12);
+    m8(m, type | (chance(50) ? 0x80 : 0));
+    m8(m, class);
+    m16(m, 0);
+    if (class == 51 && type == 2 && n >= 4) {               /* a signal: its link type says which names */
+        m8(m, chance(85) ? 5 + below(2) : below(256));
+        m8(m, below(16)); m8(m, (uint32_t)next64()); m8(m, (uint32_t)next64());
+        m_lmp_words(m, n - 4);
+    } else
+        m_lmp_words(m, n);
+    while (subobjects--) {
+        uint32_t sub = chance(88) ? 1 + below(2) : below(256);
+        uint32_t len = sub == 1 ? 12 : sub == 2 ? 8 : 4 * (1 + below(3));
+        if (chance(10))
+            len = below(20);
+        m8(m, sub); m8(m, len);
+        m8(m, below(160)); m8(m, below(16));
+        if (len > 4)
+            m_lmp_words(m, len - 4);
+    }
+    n = m->n - at;
+    m_set16(m, at + 2, chance(96) ? n : below(48));
+}
+
+static void make_lmp(struct made_packet *m)
+{
+    uint32_t at, n;
+    m_udp(m, 701, 701);
+    at = m->n;
+    m16(m, chance(95) ? 0x1000 : (uint32_t)next64());
+    m8(m, chance(70) ? below(4) : below(256));
+    m8(m, chance(92) ? 1 + below(20) : below(256));
+    m16(m, 0); m16(m, 0);
+    for (uint32_t i = below(6); i > 0; i--)
+        m_lmp_object(m);
+    m_short(m);
+    n = m->n - at;
+    m_set16(m, at + 4, chance(92) ? n : chance(50) ? below(8) : n + below(64));
+    m_udp_end(m);
+}
+
+/* A sender's address and a number, as white board names a page. */
+static void m_wb_page(struct made_packet *m)
+{
+    m32(m, (uint32_t)next64()); m32(m, below(100));
+}
+
+/* Sequence numbers, then the drawing operations they count: each a time stamp, a length, flags, a type. */
+static void m_wb_operations(struct made_packet *m)
+{
+    uint32_t first = chance(85) ? below(100) : (uint32_t)next64() & 0x7fffffffu, count = below(6);
+    m32(m, first);
+    m32(m, chance(92) ? first + count - 1 : first + below(20));
+    for (uint32_t i = 0; i < count; i++) {
+        uint32_t type = chance(60) ? 1 + below(15) : chance(70) ? 14 + below(2) : below(256);
+        uint32_t n = below(14);
+        m32(m, type == 14 || type == 15 ? first + i + below(count - i + 2) - chance(5) : (uint32_t)next64());
+        m16(m, chance(95) ? n : below(200));
+        m8(m, (uint32_t)next64()); m8(m, type);
+        m_random(m, (n + 3) & ~3u);
+    }
+}
+
+static void make_wb(struct made_packet *m)
+{
+    static const uint16_t types[] = {0, 0, 0, 1, 1, 2, 3, 3, 3, 4, 5, 7, 7};
+    uint32_t type = PICK(types, 256);
+    m_udp(m, 4567, 4567);
+    m32(m, (uint32_t)next64()); m32(m, (uint32_t)next64()); m16(m, (uint32_t)next64());
+    m8(m, type);
+    m8(m, chance(70) ? 0 : below(256));
+    if (type == 0) {
+        m_wb_page(m);
+        m_wb_operations(m);
+    } else if (type == 1) {
+        uint32_t n = below(4);
+        m32(m, below(100)); m_wb_page(m);
+        m32(m, below(100)); m_wb_page(m);
+        m16(m, m_count(n)); m16(m, 0);
+        for (uint32_t i = 0; i < n; i++)
+            m_wb_page(m);
+        m_text(m, below(16));
+    } else if (type == 2) {
+        m32(m, (uint32_t)next64()); m_wb_page(m);
+        m32(m, below(100)); m32(m, below(100));
+    } else if (type == 3) {
+        m32(m, (uint32_t)next64()); m_wb_page(m);
+        m_wb_operations(m);
+    } else if (type == 5) {
+        m_wb_page(m);
+        m32(m, below(100)); m32(m, below(100));
+    } else if (type == 7) {
+        uint32_t states = below(4);
+        m32(m, m_count(states));
+        while (states--) {
+            uint32_t n = below(4);
+            m32(m, below(100)); m_wb_page(m);
+            m8(m, m_count(n)); m8(m, 0); m16(m, 0);
+            while (n--)
+                m_wb_page(m);
+        }
+    } else
+        m_random(m, below(24));
+    m_short(m);
+    m_udp_end(m);
+}
+
+static void make_dvmrp(struct made_packet *m)
+{
+    uint32_t code = chance(94) ? 1 + below(9) : below(256), at, sum = 0;
+    m_ip(m, 2);
+    at = m->n;
+    m8(m, 0x13); m8(m, code); m16(m, 0);
+    m8(m, 0); m8(m, (uint32_t)next64()); m8(m, below(256)); m8(m, below(4));
+    if (code == 1) {                                        /* a probe: a generation, then neighbours */
+        m32(m, (uint32_t)next64());
+        for (uint32_t i = below(5); i > 0; i--)
+            m32(m, (uint32_t)next64());
+    } else if (code == 2) {                                 /* routes: a mask, then origins as wide as it */
+        for (uint32_t i = 1 + below(3); i > 0; i--) {
+            uint32_t mask[3], width = 1;
+            for (int j = 0; j < 3; j++) {
+                mask[j] = chance(50) ? 0 : chance(70) ? 0xff : below(256);
+                m8(m, mask[j]);
+                if (mask[j])
+                    width = (uint32_t)j + 2;
+            }
+            for (uint32_t k = 1 + below(4); k > 0; k--) {
+                m_random(m, width);
+                m8(m, below(33) | (k == 1 && chance(92) ? 0x80 : 0));
+            }
+        }
+    } else if (code == 4 || code == 6) {                    /* neighbours: an interface, its numbers, its peers */
+        for (uint32_t i = below(4); i > 0; i--) {
+            uint32_t n = below(4);
+            m32(m, (uint32_t)next64());
+            m8(m, (uint32_t)next64()); m8(m, (uint32_t)next64());
+            if (code == 6)
+                m8(m, (uint32_t)next64());
+            m8(m, m_count(n));
+            while (n--)
+                m32(m, (uint32_t)next64());
+        }
+    } else {                                                /* a source, a group, a time */
+        m32(m, (uint32_t)next64()); m32(m, (uint32_t)next64());
+        if (code == 7)
+            m32(m, chance(50) ? below(1000000) : (uint32_t)next64());
+    }
+    m_short(m);
+    for (uint32_t i = at; i < m->n; i += 2)
+        sum += (uint32_t)m->b[i] << 8 | (i + 1 < m->n ? m->b[i + 1] : 0);
+    while (sum >> 16)
+        sum = (sum & 0xffff) + (sum >> 16);
+    if (at + 4 <= m->n)
+        m_set16(m, at + 2, chance(90) ? ~sum & 0xffff : sum);
+    m_ip_end(m);
+}
+
 /* ------------------------------------------------------------------ the units that have a shape */
 
 struct shape { const char *unit; void (*make)(struct made_packet *); };
@@ -615,4 +1034,10 @@ static const struct shape shapes[] = {
     {"rpki_rtr", make_rpki_rtr},
     {"timed", make_timed},
     {"vqp", make_vqp},
+    {"lwres", make_lwres},
+    {"slow", make_slow},
+    {"eigrp", make_eigrp},
+    {"lmp", make_lmp},
+    {"wb", make_wb},
+    {"dvmrp", make_dvmrp},
 };
