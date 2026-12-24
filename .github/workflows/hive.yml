@@ -22,7 +22,7 @@ jobs:
     permissions:
       contents: write
       actions: read
-    uses: Bee-ruche/hive/.github/workflows/run.yml@fd0cecae5495f011fa356a8319d15c8b146b248f
+    uses: Bee-ruche/hive/.github/workflows/run.yml@aaafb926fc39b9b6cb8efb412cd3b91cbc12b222
   page:
     # After the run, whatever it did, unless a person cancelled it; on the same branch alone. The title is the line
     # under the project's name; the site's address is where GitHub Pages serves the page (https://owner.github.io/name,
@@ -34,7 +34,7 @@ jobs:
       contents: read
       pages: write
       id-token: write
-    uses: Bee-ruche/hive/.github/workflows/page.yml@fd0cecae5495f011fa356a8319d15c8b146b248f
+    uses: Bee-ruche/hive/.github/workflows/page.yml@aaafb926fc39b9b6cb8efb412cd3b91cbc12b222
     with:
       title: "tcpdump's dissectors ported to safe Rust one at a time, each held byte for byte to upstream's own tests"
       site_url: "https://bee-ruche.github.io/tcpdumpRustBee"
@@ -49,6 +49,6 @@ jobs:
     if: ${{ !cancelled() && github.ref == 'refs/heads/main' }}
     permissions:
       actions: write
-    uses: Bee-ruche/hive/.github/workflows/next.yml@fd0cecae5495f011fa356a8319d15c8b146b248f
+    uses: Bee-ruche/hive/.github/workflows/next.yml@aaafb926fc39b9b6cb8efb412cd3b91cbc12b222
     with:
       next_minutes: 20
