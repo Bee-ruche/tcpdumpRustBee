@@ -1,8 +1,8 @@
 //! `nd`: what a unit of tcpdumpRustBee is given of tcpdump.
 //!
 //! A unit is one dissector of tcpdump (`upstream/print-<name>.c`) written again in Rust, in one file,
-//! `port/<unit>.rs`, over this crate and Rust's standard library. It prints exactly what the C dissector prints,
-//! byte for byte (`port/UNITS.md`). This crate is the project's own: no candidate changes it.
+//! `port/<unit>.rs`, over this crate, `core` and `alloc` (the unit is `no_std`). It prints exactly what the C
+//! dissector prints, byte for byte (`port/UNITS.md`). This crate is the project's own: no candidate changes it.
 //!
 //! - [`Nd`] is the dissector's `netdissect_options *ndo`: the command line's flags and the output. Everything a
 //!   unit prints goes through it (`nd_print!`, [`Nd::print`]), into the same stream as the C dissectors' `ND_PRINT`.

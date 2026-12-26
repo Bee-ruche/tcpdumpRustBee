@@ -25,7 +25,7 @@
 # <path>.created-in-sandbox.XXXXXX when the command ends (status 125 if that fails).
 #
 # Usage: bee/sandbox/sans-docker.sh <command> [arguments…]
-#   e.g. bee/sandbox/sans-docker.sh make -C bee differentiel
+#   e.g. bee/sandbox/sans-docker.sh sh bee/check.sh msnlb
 #        bee/sandbox/sans-docker.sh bash          (a session: no job control, Ctrl-C ends it)
 #
 # The work tree is the folder this launcher sits in (<work tree>/bee/sandbox/): git is not asked.
