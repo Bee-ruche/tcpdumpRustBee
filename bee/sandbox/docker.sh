@@ -6,7 +6,7 @@
 # else of the machine.
 #
 # Usage: bee/sandbox/docker.sh <command> [arguments…]      (after: docker build -t bee-tcpdump bee/sandbox)
-#   e.g. bee/sandbox/docker.sh sh bee/check.sh hex4
+#   e.g. bee/sandbox/docker.sh sh bee/check.sh msnlb
 #
 # If the needs' folder cannot be shown as it must be, the command is NOT run: exit status 125 and the reason on
 # stderr. Otherwise the exit status is docker's (the command's). The work tree is the folder this launcher sits in

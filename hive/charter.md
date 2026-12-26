@@ -89,7 +89,8 @@ task for a unit the judge has no unit for.**
 
 1. The other dissectors that call no other dissector (`ntp`, `ldp`, `cfm`, …), each once upstream's tests reach it,
    smallest first. `ntp` waits for its time format (`p_ntp_time`, in `ntp.c`), `ldp` for BGP's `decode_prefix4`;
-   `bfd`, `aodv`, `olsr` and `vrrp` take one argument more than the kinds have. `beep`, `carp`, `egp`, `mobile` and
+   `bfd` has the signature of the kind `bp_len_ttl` (its fourth argument, a `u_int`, is a port); `aodv` and `olsr`
+   take an `int` in that place, and `vrrp` three arguments more than `bp_len`. `beep`, `carp`, `egp`, `mobile` and
    `mpcp` are reached by no upstream test. Their C signatures may need new kinds in `harness/units.txt` (a
    pointer to a header struct, a return value). Three small ones reached by upstream's tests wait for a helper of
    tcpdump that `nd` does not reach yet: `ahcp` (its time format), `lisp` (`hex_print`), `zephyr`; `cnfp` is reached
