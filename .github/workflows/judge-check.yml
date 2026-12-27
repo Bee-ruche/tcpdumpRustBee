@@ -10,6 +10,12 @@
 #
 #  4. the rules on a unit's file refuse what they say, and a unit that prints nothing is refused at the comparison.
 #
+# In parts, side by side (one after the other, the units took 38 minutes, each building the reference again as the
+# hive's judge does): the first part does 1, 2, 4 and the known failure, each other part its share of the units (3), by
+# their place in the manifest and the number of parts GitHub gives (strategy.job-total), so that no unit is left out
+# when a part is added or taken away. The check a merge waits for keeps its name, tip-itself: it passes only when
+# every part has.
+#
 # The judge is Bee-ruche/hive's, at the commit .github/workflows/hive.yml runs: move both together (the check fails
 # when they differ). The project's code runs only in containers without network, but for the two images' own
 # recipes, which docker builds with network (the hive's judge image; bee/corpus/Dockerfile, the pull request's own
@@ -23,9 +29,13 @@ permissions:
   contents: read
 
 jobs:
-  tip-itself:
+  part:
     runs-on: ubuntu-24.04
-    timeout-minutes: 120
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [machine, units 1, units 2, units 3, units 4, units 5, units 6, units 7, units 8]
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
@@ -51,6 +61,7 @@ jobs:
           cp -a project tip
           rm -rf tip/.git
       - name: The corpus and the glue, written again (in containers without network)
+        if: strategy.job-index == 0
         run: |
           docker build -q -t bee-tcpdump-corpus tip/bee/corpus
           mkdir -p again/corpus again/glue/harness/c
@@ -71,6 +82,7 @@ jobs:
           [ -n "$image" ] || { echo "::error::no image id"; exit 1; }
           echo "JUDGE_IMAGE=$image" >> "$GITHUB_ENV"
       - name: Upstream's tests through the reference (in the judge's image, without network)
+        if: strategy.job-index == 0
         run: |
           mkdir ref && chmod a+rwx ref
           docker run --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges --user 65534:65534 \
@@ -78,6 +90,7 @@ jobs:
             --mount "type=bind,source=$GITHUB_WORKSPACE/tip,target=/src,readonly" --mount "type=bind,source=$GITHUB_WORKSPACE/ref,target=/out" \
             "$JUDGE_IMAGE" sh -c 'sh /src/bee/reference/build-reference && sh /src/bee/upstream-tests.sh /out/reference /out/generate /src'
       - name: The rules on a unit's file refuse what they say (in the judge's image, without network)
+        if: strategy.job-index == 0
         run: |
           unit=$(grep -v '^#' tip/harness/units.txt | awk 'NF == 4 { print $1; exit }')
           for rule in word hash for for-comment fnpointer fnpointer-comment dyn raw control; do
@@ -103,6 +116,9 @@ jobs:
             echo "the rule ($rule) refuses: $(grep "build-unit:" rule.err)"
           done
       - name: The tip itself, unit by unit (the project's code runs only in the judge's containers, without network)
+        env:
+          PART: ${{ strategy.job-index }}
+          PARTS: ${{ strategy.job-total }}
         run: |
           python3 -B - <<'EOF'
           import json, os, re, shutil, subprocess, sys, time
@@ -111,6 +127,9 @@ jobs:
           units = json.load(open(os.path.join(tip, "bee/reference/project.json")))["units"]
           budget = int(json.load(open(os.path.join(tip, "hive/project.json")))["judge"]["timeout_seconds"])
           os.makedirs(reports)
+          part, parts = int(os.environ["PART"]), int(os.environ["PARTS"])
+          if parts < 2 or not 0 <= part < parts:
+              sys.exit("this check has one part for the machine and at least one for the units")
 
           def judge(tree, name, files):
               """The judge's code, and its report: the step it reached, the seed it drew, the reason it stopped."""
@@ -129,12 +148,16 @@ jobs:
               return code, said
 
           failed = []
-          for name, unit in units.items():
-              if not re.fullmatch(r"[a-z0-9_]{1,32}", name):
-                  sys.exit("the manifest names a unit the judge would not take")
-              code, said = judge(tip, name, unit["files"])
-              if code != 0 or said.get("step") != 6 or said.get("seed_origin") != "drawn":
-                  failed.append(name)
+          if not all(re.fullmatch(r"[a-z0-9_]{1,32}", name) for name in units):
+              sys.exit("the manifest names a unit the judge would not take")
+          if part > 0:  # its share of the units, and nothing more
+              share = list(units)[part - 1::parts - 1]
+              print(f"part {part} of {parts - 1}: {len(share)} of the {len(units)} units: {' '.join(share)}", flush=True)
+              for name in share:
+                  code, said = judge(tip, name, units[name]["files"])
+                  if code != 0 or said.get("step") != 6 or said.get("seed_origin") != "drawn":
+                      failed.append(name)
+              sys.exit("the judge check failed: " + "; ".join(failed) if failed else 0)
           # A known failure, so that this check is seen to fail when it should: the same tip (its links kept as links)
           # with a generator that does not build must stop at the reference's build, for that reason and no other.
           shutil.copytree(tip, broken, symlinks=True)
@@ -165,3 +188,17 @@ jobs:
               failed.append("a unit that prints nothing was not refused at the comparison")
           sys.exit("the judge check failed: " + "; ".join(failed) if failed else 0)
           EOF
+
+  tip-itself:
+    needs: part
+    if: always()  # (a check that is skipped counts as passed: this one always runs, and says what the parts did)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Every part has passed
+        env:
+          PARTS: ${{ needs.part.result }}
+        run: |
+          echo "the parts: $PARTS"
+          [ "$PARTS" = success ]
