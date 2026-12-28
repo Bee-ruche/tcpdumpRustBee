@@ -85,10 +85,15 @@ The judge is the hive's `reference` kind (`docs/reference-judge.md` of Bee-ruche
    AddressSanitizer (`bee/reference/build-reference`). It prints each upstream test of the corpus exactly as
    upstream's expected output (`bee/upstream-tests.sh` shows it: 606 of 606).
 2. **The cases** (`harness/c/generate.c`), drawn at each judgement: every upstream test whose packets reach the unit's
-   C function, whole (cut into pieces where a test is larger than a case); then mutated packets that reach it (bits
-   flipped, bytes and fields overwritten, the capture cut short, bytes added, from the unit's first byte on; or the
-   fields before it that carry the length the unit is given, set to edge values), with tcpdump's flags drawn; then packets of any upstream test, through the rest of tcpdump. A drawn case on which
-   upstream's C itself fails under AddressSanitizer is drawn again.
+   C function, whole (cut into pieces where a test is larger than a case); then packets that reach it and end 0 bytes
+   after the unit's first one, then 1, up to 47: the packet itself, the length the unit is given, or the capture alone;
+   packets that reach it with each of the unit's first 40 bytes set to 0, then 1, up to 8, written again, or left out
+   (944 cases for the two, as far as the count leaves them room);
+   then mutated packets that reach it (bits flipped, bytes and fields overwritten, the packet or the capture cut short,
+   bytes added, from the unit's first byte on; or the fields before it that carry the length the unit is given, set to
+   edge values), with tcpdump's flags drawn; then packets of any upstream test, through the rest of tcpdump. A drawn
+   case on which upstream's C itself fails under AddressSanitizer is drawn again (one of the first two kinds is left
+   out).
 3. **The candidate's builds**: the same C without the unit's file, the unit in its place, built twice with two
    nonces; each build run twice, on the cases in two orders. Every answer must be the reference's, byte for byte,
    and every run must end well. A unit that crashes, loops, or prints one byte differently is refused.
