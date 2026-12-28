@@ -21,10 +21,11 @@ upstream's C prints, byte for byte:
   dissector is run against the Rust port, every time. The project's harness first proves itself on them: upstream's
   C, run through it, reproduces all 606 expected outputs exactly (`bee/upstream-tests.sh`; checked on every pull
   request).
-- **Differential runs against the pure C build.** Hundreds of packets drawn anew at each judgement, mutated from
-  the dissector's first byte on (flipped bits, edge values, captures cut short, bytes added), with tcpdump's flags
-  drawn (`-v` to `-vvvv`, `-e`, `-x`, `-X`, `-A`, …), plus packets of every other protocol, so the rest of tcpdump
-  is seen to print as before. The C side runs under AddressSanitizer.
+- **Differential runs against the pure C build.** Two thousand cases drawn anew at each judgement: packets cut at each
+  length from 0 to 47 bytes past the dissector's first one, packets with each of its first bytes set to each small
+  value, and packets mutated from that byte on (flipped bits, edge values, packets and captures cut short, bytes
+  added), with tcpdump's flags drawn (`-v` to `-vvvv`, `-e`, `-x`, `-X`, `-A`, …), plus packets of every other
+  protocol, so the rest of tcpdump is seen to print as before. The C side runs under AddressSanitizer.
 - **Two builds, two runs each**, the cases in different orders; one byte of difference, a crash, a hang: refused.
 - **Safe Rust only**: the port is compiled under `#[forbid(unsafe_code)]`, keeps no global state, and its file may
   not hold `unsafe`, `extern`, `asm!` or `include!` (`port/UNITS.md`).

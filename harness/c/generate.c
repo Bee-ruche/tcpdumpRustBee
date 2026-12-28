@@ -6,17 +6,23 @@
  * the reference's build wrote of which tests reach which unit (bee/reference/build-reference, harness/c/reach.c):
  *  1. fixed cases, in every draw: each upstream test whose packets reach the unit, whole, or cut into pieces of
  *     consecutive packets that fit a case (only the pieces that reach the unit: the others print through C alone);
- *  2. drawn cases, to the manifest's count: a packet that reaches the unit, mutated from the unit's first byte on
- *     (bits flipped, bytes and 16-bit fields overwritten, the capture cut short, bytes added), alone or after the
- *     packets before it in its test, with tcpdump's flags drawn; a packet that reaches it unmutated, with flags
- *     drawn; and a packet of any upstream test (the rest of tcpdump, around the unit, must print as before).
- *  3. for a unit that has a shape (harness/c/shapes.h), half of the drawn cases: one to three packets built from
+ *  2. cases at the edges, in every draw, as far as the count leaves room (swept_case): a packet that reaches the unit,
+ *     drawn, that ends 0 bytes after the unit's first one, then 1, up to EDGES - 1: the packet, the length the unit is
+ *     given, or the capture alone (edge_case); then such a packet with each of the unit's first bytes given a small
+ *     value, 0 to SMALL - 1, written again, or left out (small_case); the lengths and the bytes nearest to the unit's
+ *     start are asked several times, each time of another packet;
+ *  3. drawn cases, to the manifest's count: a packet that reaches the unit, mutated from the unit's first byte on
+ *     (bits flipped, bytes and 16-bit fields overwritten, the capture or the packet itself cut short, bytes added,
+ *     written again or left out), alone or after the packets before it in its test, with tcpdump's flags drawn; a
+ *     packet that reaches it unmutated, with flags drawn; and a packet of any upstream test (the rest of tcpdump,
+ *     around the unit, must print as before).
+ *  4. for a unit that has a shape (harness/c/shapes.h), half of the drawn cases: one to three packets built from
  *     nothing for the unit's protocol, their types drawn and their lengths agreeing, some then mutated as above.
  * A packet larger than any case is not left out: its capture is cut to what a case holds, its length on the wire
  * kept, as a smaller snapshot length would have captured it.
  * Each drawn case is first run by the reference (/ref/reference --one, built with AddressSanitizer): a case on
- * which upstream's C itself fails (a crash, a sanitizer's report, no end within two seconds) is drawn again. The
- * fixed and the drawn cases are shuffled together.
+ * which upstream's C itself fails (a crash, a sanitizer's report, no end within two seconds) is drawn again (one of
+ * the second kind is left out). The fixed and the drawn cases are shuffled together.
  */
 #include <errno.h>
 #include <fcntl.h>
@@ -291,15 +297,12 @@ static uint32_t position(uint32_t from, uint32_t to)
     return from + below(span);
 }
 
-/* The bytes before the unit's own: a 16-bit field that carries the length the unit is given (equal to it, or to it
- * and a header: UDP's, IP's, …) set to a value at an edge, so that the unit's length argument varies apart from the
- * bytes captured (0, a few, one less or one more than the original, anything below it); or bits flipped anywhere. */
-static void mutate_outer(uint8_t *packet, uint32_t caplen, uint32_t from, long length)
+/* The outer 16-bit fields that carry the length the unit is given (equal to it, or to it plus the size of the headers
+ * between: UDP's, TCP's with or without options, IP's before them), as IP's and UDP's do: where they are, how many. */
+static uint32_t length_fields(const uint8_t *packet, uint32_t from, long length, uint32_t found[64])
 {
-    static const uint32_t headers[] = {0, 4, 8, 12, 16, 20, 24, 28, 32, 40, 48};
-    uint32_t found[64], n = 0;
-    if (from > caplen)
-        from = caplen;
+    static const uint32_t headers[] = {0, 4, 8, 12, 16, 20, 24, 28, 32, 40, 44, 48, 52, 60};
+    uint32_t n = 0;
     for (uint32_t at = 0; length >= 0 && at + 1 < from && n < 64; at++) {
         uint32_t v = (uint32_t)packet[at] << 8 | packet[at + 1];
         for (size_t k = 0; k < sizeof headers / sizeof headers[0]; k++)
@@ -308,9 +311,23 @@ static void mutate_outer(uint8_t *packet, uint32_t caplen, uint32_t from, long l
                 break;
             }
     }
+    return n;
+}
+
+/* The bytes before the unit's own: a 16-bit field that carries the length the unit is given (equal to it, or to it
+ * and a header: UDP's, IP's, …) set to a value at an edge, so that the unit's length argument varies apart from the
+ * bytes captured (0, a few, one less or one more than the original, anything below it); or bits flipped anywhere. */
+static void mutate_outer(uint8_t *packet, uint32_t caplen, uint32_t from, long length)
+{
+    uint32_t found[64], n;
+    if (from > caplen)
+        from = caplen;
+    n = length_fields(packet, from, length, found);
     if (n == 0 || chance(20)) {
-        for (int i = 1 + (int)below(3); i > 0 && caplen > 0; i--)
-            packet[below(caplen)] ^= (uint8_t)(1u << below(8));
+        for (int i = 1 + (int)below(3); i > 0 && caplen > 0; i--) {
+            uint32_t at = below(caplen);                 /* (one draw a statement: C sets no order within one) */
+            packet[at] ^= (uint8_t)(1u << below(8));
+        }
         return;
     }
     uint32_t at = found[below(n)];
@@ -328,10 +345,31 @@ static void mutate_outer(uint8_t *packet, uint32_t caplen, uint32_t from, long l
     packet[at + 1] = (uint8_t)v;
 }
 
+/* A small change of the byte `at`: given the value `way` (0 to SMALL - 1), written `times` times more, or left out. */
+#define SMALL 9
+enum { AGAIN = SMALL, LEFT_OUT, SMALL_WAYS };
+static void small_change(uint8_t *packet, uint32_t *caplen, uint32_t *len, uint32_t at, int way, uint32_t times, uint32_t room)
+{
+    uint32_t after = *caplen - at - 1;                   /* the bytes past this one */
+    if (way < SMALL) {
+        packet[at] = (uint8_t)way;
+    } else if (way == LEFT_OUT) {
+        memmove(packet + at, packet + at + 1, after);
+        (*caplen)--;
+        (*len)--;
+    } else {
+        for (; times > 0 && *caplen < room; times--, after++) {
+            memmove(packet + at + 1, packet + at, after + 1);
+            (*caplen)++;
+            (*len)++;
+        }
+    }
+}
+
 static void mutate(uint8_t *packet, uint32_t *caplen, uint32_t *len, uint32_t from, uint32_t room)
 {
     static const uint16_t fields[] = {0, 1, 2, 0x7f, 0x80, 0xff, 0x100, 0x7fff, 0x8000, 0xfffe, 0xffff};
-    int kind = (int)below(6), rounds = 1 + (int)below(3);
+    int kind = (int)below(7), rounds = 1 + (int)below(3);
     if (from > *caplen)
         from = 0;
     for (int r = 0; r < rounds; r++) {
@@ -339,13 +377,17 @@ static void mutate(uint8_t *packet, uint32_t *caplen, uint32_t *len, uint32_t fr
         switch (kind) {
         case 0:                                          /* bits flipped */
             if (c > from)
-                for (int i = 1 + (int)below(4); i > 0; i--)
-                    packet[position(from, c)] ^= (uint8_t)(1u << below(8));
+                for (int i = 1 + (int)below(4); i > 0; i--) {
+                    uint32_t at = position(from, c);
+                    packet[at] ^= (uint8_t)(1u << below(8));
+                }
             break;
         case 1:                                          /* bytes overwritten */
             if (c > from)
-                for (int i = 1 + (int)below(8); i > 0; i--)
-                    packet[position(from, c)] = (uint8_t)next64();
+                for (int i = 1 + (int)below(8); i > 0; i--) {
+                    uint32_t at = position(from, c);
+                    packet[at] = (uint8_t)next64();
+                }
             break;
         case 2:                                          /* a 16-bit field set to a value at an edge */
             if (c > from + 1) {
@@ -355,9 +397,13 @@ static void mutate(uint8_t *packet, uint32_t *caplen, uint32_t *len, uint32_t fr
                 packet[at + 1] = (uint8_t)v;
             }
             break;
-        case 3:                                          /* the capture cut short (the packet's length kept) */
-            if (c > from)
-                *caplen = from + below(c - from);
+        case 3:                                          /* cut short: the capture alone, or the packet itself */
+            if (c > from) {
+                /* (half of the cuts within the first bytes, where a unit tests what is left of its length) */
+                *caplen = from + below(chance(50) && c - from > 24 ? 24 : c - from);
+                if (chance(50))
+                    *len = *caplen;
+            }
             break;
         case 4:                                          /* bytes added */
             for (uint32_t i = 1 + below(64); i > 0 && *caplen < room; i--) {
@@ -365,9 +411,17 @@ static void mutate(uint8_t *packet, uint32_t *caplen, uint32_t *len, uint32_t fr
                 (*len)++;
             }
             break;
+        case 5:                                          /* a byte given a small value, written again, or left out */
+            if (c > from) {
+                uint32_t at = position(from, c);
+                int way = (int)below(SMALL_WAYS);
+                small_change(packet, caplen, len, at, way, 1 + below(3), room);
+            }
+            break;
         default:                                         /* overwritten, then cut short */
             if (c > from) {
-                packet[position(from, c)] = (uint8_t)next64();
+                uint32_t at = position(from, c);
+                packet[at] = (uint8_t)next64();
                 *caplen = from + below(c - from + 1);
             }
             break;
@@ -462,6 +516,126 @@ static void draw_case(struct buffer *out)
     put32(head + 20, caplen);
     add(out, head, CASE_PACKET);
     add(out, packet, caplen);
+}
+
+/* A case at an edge: a packet that reaches the unit, drawn, which ends `n` bytes after the unit's first one (after the
+ * packet's own first byte, where the unit's is not known). A test of what is left (« len < 2 ») moved by one answers
+ * another thing at one length alone, which a drawn cut rarely meets: each n from 0 to EDGES - 1 is asked in the three
+ * ways at every draw. PACKET: the packet ends there, and the outer fields that carry the unit's length say so.
+ * LENGTH: these fields alone say so, the capture goes on (a packet that has none is cut as PACKET). CAPTURE: the
+ * capture alone ends there. A packet too short for n has bytes added, drawn. */
+#define EDGES 48
+#define PACKET_MOST (CASE_MAX - CASE_HEADER - CASE_PACKET)
+enum { PACKET, LENGTH, CAPTURE, EDGE_WAYS };
+struct one_packet {
+    uint8_t header[CASE_HEADER], head[CASE_PACKET], bytes[CASE_MAX];
+    uint32_t caplen, len, from;
+    long length;                                         /* the length the unit is given, -1 when it takes none */
+};
+
+static void draw_packet(struct one_packet *p)
+{
+    struct point pt = points[below(point_count)];
+    const struct packet *pk = &tests[pt.test].packets[pt.packet];
+    p->caplen = get32(pk->at + 20);
+    p->len = get32(pk->at + 16);
+    p->from = pt.offset < 0 ? 0 : (uint32_t)pt.offset;
+    p->length = pt.length;
+    memcpy(p->header, tests[pt.test].header, CASE_HEADER);
+    if (chance(50))
+        draw_flags(p->header);
+    if (p->caplen > PACKET_MOST)
+        p->caplen = PACKET_MOST;
+    if (p->len < p->caplen)
+        p->len = p->caplen;
+    if (p->from > p->caplen)
+        p->from = p->caplen;
+    memcpy(p->head, pk->at, CASE_PACKET);
+    memcpy(p->bytes, pk->at + CASE_PACKET, p->caplen);
+}
+
+/* Bytes added, drawn, to a packet that ends less than `n` bytes after the unit's first one. */
+static void pad_packet(struct one_packet *p, uint32_t n)
+{
+    while (p->caplen - p->from < n && p->caplen < PACKET_MOST)
+        p->bytes[p->caplen++] = (uint8_t)below(256);
+    if (p->len < p->caplen)
+        p->len = p->caplen;
+}
+
+static void write_packet(struct buffer *out, struct one_packet *p)
+{
+    put32(p->head + 16, p->len);
+    put32(p->head + 20, p->caplen);
+    out->len = 0;
+    add(out, p->header, CASE_HEADER);
+    add(out, p->head, CASE_PACKET);
+    add(out, p->bytes, p->caplen);
+}
+
+static void edge_case(struct buffer *out, uint32_t n, int way)
+{
+    static struct one_packet p;
+    uint32_t found[64];
+    draw_packet(&p);
+    pad_packet(&p, n);
+    if (way != CAPTURE) {
+        uint32_t fields = 0;
+        for (uint32_t i = length_fields(p.bytes, p.from, p.length, found); i > 0; i--) {
+            uint8_t *field = p.bytes + found[i - 1];
+            uint32_t v = (uint32_t)field[0] << 8 | field[1];
+            if (v == 0)                                  /* (zeros, where the unit is given no byte: not a length) */
+                continue;
+            v = v - (uint32_t)p.length + n;
+            field[0] = (uint8_t)(v >> 8);
+            field[1] = (uint8_t)v;
+            fields++;
+        }
+        if (fields == 0)
+            way = PACKET;
+    }
+    if (way != LENGTH && p.caplen - p.from > n)
+        p.caplen = p.from + n;
+    if (way == PACKET)
+        p.len = p.caplen;
+    write_packet(out, &p);
+}
+
+/* A case at a small value: a packet that reaches the unit, drawn, whose byte `at` after the unit's first one is given
+ * the value `way` (0 to SMALL - 1), written `times` times more, or left out. The fields a unit counts with (a number of
+ * entries, the length of one) lie in its first bytes, and a test of theirs moved by one (« size < 4 ») answers another
+ * thing at one small value alone, which a byte drawn meets once in 256; a number in text gets longer or shorter. */
+#define SMALL_BYTES 40
+static void small_case(struct buffer *out, uint32_t at, int way, uint32_t times)
+{
+    static struct one_packet p;
+    draw_packet(&p);
+    pad_packet(&p, at + 1);
+    if (p.from + at < p.caplen)                          /* (not so for a packet as large as a case) */
+        small_change(p.bytes, &p.caplen, &p.len, p.from + at, way, times, PACKET_MOST);
+    write_packet(out, &p);
+}
+
+/* The `i`-th of the cases every draw holds; 0 when there is none left. */
+#define EDGES_NEAR 16                                    /* the lengths asked ROUNDS times */
+#define SMALL_NEAR 12                                    /* the bytes changed ROUNDS times */
+#define ROUNDS 3
+static int swept_case(struct buffer *out, uint32_t i)
+{
+    for (uint32_t round = 0; round < ROUNDS; round++) {
+        uint32_t lengths = round == 0 ? EDGES : EDGES_NEAR, bytes = round == 0 ? SMALL_BYTES : SMALL_NEAR;
+        if (i < lengths * EDGE_WAYS) {
+            edge_case(out, i / EDGE_WAYS, (int)(i % EDGE_WAYS));
+            return 1;
+        }
+        i -= lengths * EDGE_WAYS;
+        if (i < bytes * SMALL_WAYS) {
+            small_case(out, i / SMALL_WAYS, (int)(i % SMALL_WAYS), round + 1);
+            return 1;
+        }
+        i -= bytes * SMALL_WAYS;
+    }
+    return 0;
 }
 
 static uint8_t *slurp(const char *path, size_t *n)
@@ -642,12 +816,14 @@ int main(int argc, char **argv)
     struct buffer c = {0};
     uint32_t tries = 0;
     time_t start = time(NULL);
+    uint32_t swept = 0;
     while (made_count < (uint32_t)count) {
         if (++tries > 20u * (uint32_t)count + 100)
             fail("the reference failed on too many drawn cases");
         if (time(NULL) - start > 150)
             fail("drawing the cases took more than 150 s: upstream's C is too slow on this unit's drawn cases, or the count too high");
-        draw_case(&c);
+        if (!swept_case(&c, swept++))                    /* (one that upstream's C fails on is left out) */
+            draw_case(&c);
         if (case_check(c.data, c.len) != 0)
             fail("a drawn case is not one (the generator's own error)");
         if (reference_takes(c.data, c.len))
