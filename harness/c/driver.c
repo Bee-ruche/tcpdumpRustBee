@@ -16,7 +16,8 @@
  *   driver --serve         (the reference only) cases on standard input, framed as /cases/cases; for each, one byte on
  *                          standard output: 'y' where it prints and ends well within two seconds, 'n' otherwise
  *
- * Each case is printed by a process that printed no other. tcpdump's dissectors keep state between packets (TCP
+ * Each case is printed by a program that has printed no other: a fresh image of a unit's driver, a child of the
+ * reference's. tcpdump's dissectors keep state between packets (TCP
  * sequence numbers, NFS transaction ids, -ttt's previous time stamp): so each answer depends on its own case alone,
  * whatever order the judge runs the cases in. A unit's driver executes itself again after a case, for the next one
  * (the same process, so the judge's bound of one process holds). The reference, which AddressSanitizer makes slow to
@@ -297,8 +298,8 @@ const char *__asan_default_options(void)
 #define WHOLE_MAX (64u << 20)
 
 #ifdef BEE_REFERENCE
-/* The generator's question, case after case (harness/c/generate.c, reference_takes): what « --one » would end with, its
- * output unread, asked of a child each time. Ends with 0 when the input ends between two cases. */
+/* The generator's question, case after case (harness/c/generate.c, reference_takes): whether upstream's C prints the
+ * case to its end, asked of a child each time, its output unread. Ends with 0 when the input ends between two cases. */
 static int serve(void)
 {
     static uint8_t c[CASE_MAX];

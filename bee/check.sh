@@ -30,7 +30,7 @@ echo "check: building unit $unit (build 1)"
 build_unit 1 0
 echo "check: building the reference (upstream's C, with AddressSanitizer), then unit $unit again (build 2)"
 BEE_SRC="$PWD" BEE_OUT="$work/ref" sh bee/reference/build-reference
-build_unit 2 10 &  # (after the cases, where there are few processors: the generator's time is bounded)
+build_unit 2 10 &  # (it gives way to the cases where processors are few: the generator's time is bounded)
 second=$!
 # The drivers read /cases/cases and write /answers/answers (the judge's paths); here they read and write the same
 # files below a folder of this check's own, which BEE_ROOT names.
