@@ -222,33 +222,41 @@ static int answer_case(unsigned long index, unsigned long long offset, uint32_t 
 }
 
 #ifdef BEE_REFERENCE
+/* What a child ends with once its case is printed to its end: no status a dissector that stops by itself would give. */
+#define PRINTED 100
+
 /* Every case, each printed by a child: the parent reads where the next one starts, and prints none. */
 static int judge_mode(void)
 {
     unsigned long long offset = 0;
     int fd = open(CASES, O_RDONLY);
-    if (fd < 0)
+    struct stat st;
+    if (fd < 0 || fstat(fd, &st) != 0)
         return 2;
-    for (unsigned long index = 0; ; index++) {
+    for (unsigned long index = 0; offset != (unsigned long long)st.st_size; index++) {
         uint8_t length[4];
         uint32_t n;
         int status;
         pid_t child = fork();
         if (child < 0)
             return 2;
-        if (child == 0)
-            _exit(answer_case(index, offset, &n));
+        if (child == 0) {
+            int said = answer_case(index, offset, &n);
+            _exit(said == 0 ? PRINTED : 2);
+        }
         while (waitpid(child, &status, 0) < 0)
             if (errno != EINTR)
                 return 2;
-        if (!WIFEXITED(status))
-            return 2;
-        if (WEXITSTATUS(status) != 0)                   /* (1: the file's end; 86: AddressSanitizer's) */
-            return WEXITSTATUS(status) == 1 ? 0 : WEXITSTATUS(status);
+        if (!WIFEXITED(status) || WEXITSTATUS(status) != PRINTED) {
+            fprintf(stderr, "driver: case %lu was not printed to its end: %s %d\n", index,
+                    WIFEXITED(status) ? "exit status" : "signal", WIFEXITED(status) ? WEXITSTATUS(status) : WTERMSIG(status));
+            return WIFEXITED(status) && WEXITSTATUS(status) != 0 ? WEXITSTATUS(status) : 2;
+        }
         if (read_all(fd, length, 4, (off_t)offset) != 0)
             return 2;
         offset += 4 + (unsigned long long)get32(length);
     }
+    return 0;
 }
 #else
 /* One case, then the same process for the next one, a fresh image of it. */
@@ -315,12 +323,12 @@ static int serve(void)
             if (case_check(c, n) != 0)
                 _exit(3);
             print_case(c, n);
-            _exit(write_all(1, answer, answer_len) == 0 ? 0 : 2);
+            _exit(write_all(1, answer, answer_len) == 0 ? PRINTED : 2);
         }
         while (waitpid(child, &status, 0) < 0)
             if (errno != EINTR)
                 return 2;
-        if (write_all(1, WIFEXITED(status) && WEXITSTATUS(status) == 0 ? "y" : "n", 1) != 0)
+        if (write_all(1, WIFEXITED(status) && WEXITSTATUS(status) == PRINTED ? "y" : "n", 1) != 0)
             return 2;
     }
 }

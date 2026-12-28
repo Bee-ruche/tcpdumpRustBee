@@ -22,15 +22,15 @@ count=$(grep "\"$unit\": *{" bee/reference/project.json | sed -n 's/.*"cases": *
 work=$(mktemp -d)
 trap 'wait; rm -rf "$work"' EXIT
 mkdir "$work/ref" "$work/cases" "$work/answers"
-build_unit() {  # build_unit 1|2
+build_unit() {  # build_unit 1|2 NICENESS
     mkdir "$work/unit$1"
-    od -An -N32 -tx1 /dev/urandom | tr -d ' \n' | BEE_SRC="$PWD" BEE_OUT="$work/unit$1" sh bee/reference/build-unit "$unit"
+    od -An -N32 -tx1 /dev/urandom | tr -d ' \n' | BEE_SRC="$PWD" BEE_OUT="$work/unit$1" nice -n "$2" sh bee/reference/build-unit "$unit"
 }
 echo "check: building unit $unit (build 1)"
-build_unit 1
+build_unit 1 0
 echo "check: building the reference (upstream's C, with AddressSanitizer), then unit $unit again (build 2)"
 BEE_SRC="$PWD" BEE_OUT="$work/ref" sh bee/reference/build-reference
-build_unit 2 &
+build_unit 2 10 &  # (after the cases, where there are few processors: the generator's time is bounded)
 second=$!
 # The drivers read /cases/cases and write /answers/answers (the judge's paths); here they read and write the same
 # files below a folder of this check's own, which BEE_ROOT names.

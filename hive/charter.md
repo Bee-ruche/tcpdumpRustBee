@@ -42,7 +42,7 @@ A unit accepted by the judge: a task asks one unit, with the option `unit` namin
      the unit's first byte on, with tcpdump's flags drawn, and packets of other tests (no regression elsewhere). A
      drawn case on which upstream's C itself fails under AddressSanitizer is drawn again.
    - Each candidate is built twice (two nonces), each build run twice on the cases in two orders; every answer must
-     be the reference's, byte for byte. Each case is printed by a fresh process image, so tcpdump's state between
+     be the reference's, byte for byte. Each case is printed by a process that printed no other, so tcpdump's state between
      packets (TCP sequence numbers, NFS ids) never leaks from one case into another.
    - All of it in the judge's containers, with no network. **Tests not taken:** upstream's `*.tests` files
      (41 more tests) are not read yet; among them 10 need libcrypto, which the judge's image lacks (ESP, IKEv2,
