@@ -517,20 +517,22 @@ static void make_timed(struct made_packet *m)
 
 static void make_ripng(struct made_packet *m)
 {
-    uint32_t cmd = chance(92) ? 1 + below(2) : below(256);
+    int whole = chance(20);                                 /* the request for the whole table: one entry, zeros, metric 16; or nearly */
+    uint32_t cmd = whole ? 1 : chance(92) ? 1 + below(2) : below(256);
     m_udp(m, 521, 521);
     m8(m, cmd);
     m8(m, chance(92) ? 1 : below(256));
     m16(m, 0);
-    for (uint32_t i = chance(25) ? 1 : below(8); i > 0; i--) {   /* prefix, tag, length, metric */
-        if (chance(30))
-            for (int j = 0; j < 16; j++)
-                m8(m, 0);
-        else
+    for (uint32_t i = whole || chance(25) ? 1 : below(8); i > 0; i--) {   /* prefix, tag, length, metric */
+        if (whole || chance(30)) {
+            uint32_t other = chance(60) ? 16 : chance(50) ? 15 : below(16);   /* zeros: all of them, or but for one byte */
+            for (uint32_t j = 0; j < 16; j++)
+                m8(m, j == other ? 1 + below(255) : 0);
+        } else
             m_random(m, 16);
         m16(m, chance(50) ? 0 : (uint32_t)next64());
         m8(m, chance(90) ? below(129) : below(256));
-        m8(m, chance(30) ? 16 : chance(20) ? 0 : below(256));
+        m8(m, chance(whole ? 90 : 30) ? 16 : chance(20) ? 0 : below(256));
     }
     if (chance(15))
         m_random(m, 1 + below(19));
@@ -1082,6 +1084,128 @@ static void make_m3ua(struct made_packet *m)
     m_ip_end(m);
 }
 
+/* ------------------------------------------------------------------ syslog, SSH, HSRP, Kerberos 4, Loopback */
+
+/* A priority of any number of digits (three at most make one), between its signs or not, then the message. */
+static void make_syslog(struct made_packet *m)
+{
+    m_udp(m, 514, 514);
+    m8(m, chance(95) ? '<' : 32 + below(95));
+    if (chance(50)) {
+        uint32_t priority = below(200);
+        if (priority > 99)
+            m8(m, '0' + priority / 100);
+        if (priority > 9)
+            m8(m, '0' + priority / 10 % 10);
+        m8(m, '0' + priority % 10);
+    } else {
+        for (uint32_t i = below(6); i > 0; i--)
+            m8(m, '0' + below(10));
+    }
+    m8(m, chance(93) ? '>' : 32 + below(95));
+    if (chance(85))
+        m_text(m, below(40));
+    m_udp_end(m);
+}
+
+/* A version line that ends as it should, with half of its end, with none, or on something else; then what follows. */
+static void make_ssh(struct made_packet *m)
+{
+    static const char *ends[] = {"\r\n", "\r\n", "\n", "\r", "\r", "", "\rx", "\r\r\n", "\t\r\n"};
+    m_ip(m, 6);
+    m16(m, 1024 + below(60000)); m16(m, 22);
+    m_random(m, 8);
+    m8(m, 0x50); m8(m, 0x18);
+    m_random(m, 4); m16(m, 0);
+    m->from = m->n;
+    for (const char *c = chance(95) ? "SSH-" : "SSH+"; *c; c++)
+        m8(m, (uint8_t)*c);
+    for (uint32_t i = below(30); i > 0; i--)
+        m8(m, 32 + below(95));
+    for (const char *c = ends[below(sizeof ends / sizeof ends[0])]; *c; c++)
+        m8(m, (uint8_t)*c);
+    if (chance(20))
+        m_random(m, 1 + below(20));
+    m_ip_end(m);
+}
+
+static void make_hsrp(struct made_packet *m)
+{
+    static const uint16_t states[] = {0, 1, 2, 4, 8, 16};
+    m_udp(m, 1985, 1985);
+    m8(m, chance(95) ? 0 : below(256));
+    m8(m, chance(90) ? below(3) : below(256));
+    m8(m, PICK(states, 256));
+    m_random(m, 4);                                         /* the times, the priority, the group */
+    m8(m, chance(80) ? 0 : below(256));
+    uint32_t text = chance(50) ? 8 : below(8);              /* the password: its eight bytes, or NULs after it */
+    for (uint32_t i = 0; i < 8; i++)
+        m8(m, i < text ? 33 + below(94) : 0);
+    m_random(m, 4);
+    if (chance(20))
+        m_random(m, 1 + below(8));
+    m_udp_end(m);
+}
+
+/* A text and its NUL; now and then without it. */
+static void m_string(struct made_packet *m, uint32_t most)
+{
+    for (uint32_t i = below(most + 1); i > 0; i--)
+        m8(m, chance(95) ? 33 + below(94) : 1 + below(255));
+    if (chance(97))
+        m8(m, 0);
+}
+
+static void make_kerberos(struct made_packet *m)
+{
+    static const uint16_t types[] = {2, 4, 4, 6, 8, 10, 10, 12};
+    static const uint16_t versions[] = {4, 4, 4, 4, 4, 4, 4, 1, 2, 3, 5, 106, 107};
+    uint32_t type = PICK(types, 256) & 0xfe, little = below(2);
+    m_udp(m, 750, 750);
+    m8(m, PICK(versions, 256));
+    m8(m, type | little);
+    if (type == 6) {                                        /* the version of the key, the realm, two lengths */
+        m8(m, below(256));
+        m_string(m, 10);
+        m_random(m, 2 + below(12));
+    } else {                                                /* the name, the instance, the realm */
+        for (int i = 0; i < 3; i++)
+            m_string(m, 10);
+        if (type == 2) {                                    /* the time, the life, the service and its instance */
+            m_random(m, 5);
+            m_string(m, 10);
+            m_string(m, 10);
+        } else if (type == 10) {                            /* the time, the code in the message's order, its text */
+            uint32_t code = chance(85) ? below(12) : below(65536);
+            m_random(m, 4);
+            m8(m, little ? code : code >> 8);
+            m8(m, little ? code >> 8 : code);
+            m_random(m, 2);
+            m_string(m, 20);
+        } else {                                            /* the times and the versions, a length, what it counts */
+            m_random(m, 12);
+            m_random(m, below(20));
+        }
+    }
+    m_udp_end(m);
+}
+
+/* The octets to skip, all of them, fewer than said, or all there is; then a message, or none. */
+static void make_loopback(struct made_packet *m)
+{
+    uint32_t skip = chance(40) ? 0 : chance(60) ? 8 * below(4) : below(30), function = chance(92) ? 1 + below(2) : below(65536);
+    m_ethernet(m, 0x9000);
+    m8(m, skip); m8(m, chance(97) ? 0 : 1);
+    m_random(m, chance(85) ? skip : below(skip + 1));
+    if (chance(80)) {
+        m8(m, function); m8(m, function >> 8);
+        m_random(m, function == 1 ? 2 : 6);
+        m_random(m, below(16));
+    } else if (chance(40)) {
+        m_random(m, 1);
+    }
+}
+
 /* ------------------------------------------------------------------ the units that have a shape */
 
 struct shape { const char *unit; void (*make)(struct made_packet *); };
@@ -1102,4 +1226,9 @@ static const struct shape shapes[] = {
     {"dvmrp", make_dvmrp},
     {"igrp", make_igrp},
     {"m3ua", make_m3ua},
+    {"syslog", make_syslog},
+    {"ssh", make_ssh},
+    {"hsrp", make_hsrp},
+    {"kerberos", make_kerberos},
+    {"loopback", make_loopback},
 };
