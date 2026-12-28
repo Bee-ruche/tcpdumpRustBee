@@ -23,7 +23,7 @@
  *     nothing for the unit's protocol, their types drawn and their lengths agreeing, some then mutated as above.
  * A packet larger than any case is not left out: its capture is cut to what a case holds, its length on the wire
  * kept, as a smaller snapshot length would have captured it.
- * Each drawn case is first run by the reference (/ref/reference --one, built with AddressSanitizer): a case on
+ * Each drawn case is first run by the reference (/ref/reference --serve, built with AddressSanitizer): a case on
  * which upstream's C itself fails (a crash, a sanitizer's report, no end within two seconds) is drawn again (one of
  * the second kind is left out). The fixed and the drawn cases are shuffled together.
  */
@@ -200,45 +200,55 @@ static void keep(const uint8_t *c, size_t n)
     made_count++;
 }
 
-/* Whether the reference prints the case and ends well within two seconds (1), or not (0). */
-static int reference_takes(const uint8_t *c, size_t n)
+static void tell(int fd, const uint8_t *bytes, size_t n)
 {
-    int in[2];
-    if (pipe(in) != 0)
-        fail("no pipe");
-    pid_t child = fork();
-    if (child < 0)
-        fail("no fork");
-    if (child == 0) {
-        int null = open("/dev/null", O_WRONLY);
-        dup2(in[0], 0);
-        if (null >= 0) {
-            dup2(null, 1);
-            dup2(null, 2);
-        }
-        close(in[0]);
-        close(in[1]);
-        alarm(2);
-        execl(REFERENCE, REFERENCE, "--one", (char *)NULL);
-        _exit(127);
-    }
-    close(in[0]);
-    signal(SIGPIPE, SIG_IGN);
     size_t done = 0;
     while (done < n) {
-        ssize_t w = write(in[1], c + done, n - done);
+        ssize_t w = write(fd, bytes + done, n - done);
+        if (w < 0 && errno == EINTR)
+            continue;
         if (w <= 0)
-            break;
+            fail("the reference could not be run, or stopped");
         done += (size_t)w;
     }
-    close(in[1]);
-    int status;
-    while (waitpid(child, &status, 0) < 0)
-        if (errno != EINTR)
-            fail("no wait");
-    if (WIFEXITED(status) && WEXITSTATUS(status) == 127)
-        fail("the reference could not be run");
-    return WIFEXITED(status) && WEXITSTATUS(status) == 0;
+}
+
+/* Whether the reference prints the case and ends well within two seconds (1), or not (0). It is started once, at the
+ * first question (AddressSanitizer makes it slow to start), and prints each case in a child of its own (driver --serve). */
+static int reference_takes(const uint8_t *c, size_t n)
+{
+    static int ask = -1, heard = -1;
+    if (ask < 0) {
+        int in[2], out[2];
+        if (pipe(in) != 0 || pipe(out) != 0)
+            fail("no pipe");
+        pid_t child = fork();
+        if (child < 0)
+            fail("no fork");
+        if (child == 0) {
+            dup2(in[0], 0);
+            dup2(out[1], 1);
+            close(in[0]); close(in[1]); close(out[0]); close(out[1]);
+            execl(REFERENCE, REFERENCE, "--serve", (char *)NULL);
+            _exit(127);
+        }
+        close(in[0]);
+        close(out[1]);
+        signal(SIGPIPE, SIG_IGN);
+        ask = in[1];
+        heard = out[0];
+    }
+    uint8_t length[4], said;
+    ssize_t got;
+    put32(length, (uint32_t)n);
+    tell(ask, length, 4);
+    tell(ask, c, n);
+    do
+        got = read(heard, &said, 1);
+    while (got < 0 && errno == EINTR);
+    if (got != 1 || (said != 'y' && said != 'n'))
+        fail("the reference could not be run, or stopped");
+    return said == 'y';
 }
 
 /* A fixed case is a test's, on which the reference ends well; one with a cut packet is asked first. */
