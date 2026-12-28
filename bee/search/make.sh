@@ -20,7 +20,7 @@ mkdir -p "$work/obj" "$out/pool" "$out/found" "$out/bin" "$out/ref"
 include="-DHAVE_CONFIG_H -I$src/harness/c -I$src/upstream -I$src/libpcap"
 built=$(cd "$src" && find upstream libpcap harness bee/reference bee/search -type f -print0 | sort -z | xargs -0 cksum | cksum)
 if [ "$built" != "$(cat "$out/ref/built" 2> /dev/null)" ]; then
-    rm -f "$work"/obj/*.o
+    rm -f "$out/ref/built" "$work"/obj/*.o
     mkdir -p "$work/reference"
     BEE_SRC="$src" BEE_OUT="$work/reference" sh "$src/bee/reference/build-reference"
     "$work/reference/generate" --reach-table > "$work/reach.txt"
