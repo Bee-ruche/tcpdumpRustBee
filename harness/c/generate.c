@@ -10,7 +10,8 @@
  *     drawn, that ends 0 bytes after the unit's first one, then 1, up to EDGES - 1: the packet, the length the unit is
  *     given, or the capture alone (edge_case); then such a packet with each of the unit's first bytes given a small
  *     value, 0 to SMALL - 1, written again, or left out (small_case); the lengths and the bytes nearest to the unit's
- *     start are asked several times, each time of another packet;
+ *     start are asked several times, each time of another packet; and such a packet whose capture misses its last byte,
+ *     its last two, up to TAILS (tail_case);
  *  3. drawn cases, to the manifest's count: a packet that reaches the unit, mutated from the unit's first byte on
  *     (bits flipped, bytes and 16-bit fields overwritten, the capture or the packet itself cut short, bytes added,
  *     written again or left out), alone or after the packets before it in its test, with tcpdump's flags drawn; a
@@ -433,6 +434,15 @@ static void mutate(uint8_t *packet, uint32_t *caplen, uint32_t *len, uint32_t fr
         *len = *caplen + below(1500);
 }
 
+/* The capture of a packet that ends `less` bytes before the packet does, never before the unit's first byte. A test that
+ * the bytes a packet counts were captured (« ND_TCHECK_LEN(cp, len) »), one byte too early or too short, answers another
+ * thing when the last byte alone is missing. */
+#define TAILS 8
+static uint32_t short_capture(uint32_t caplen, uint32_t from, uint32_t less)
+{
+    return caplen < from + less ? (caplen < from ? caplen : from) : caplen - less;
+}
+
 /* One drawn case of made packets into `out`: a test's header with flags drawn, then the unit's shape, one packet or a
  * few; some mutated from the unit's first byte on. */
 static void draw_made(struct buffer *out)
@@ -449,6 +459,8 @@ static void draw_made(struct buffer *out)
         uint32_t caplen = m.n, len = m.n;
         if (chance(20))
             mutate(m.b, &caplen, &len, m.from, sizeof m.b);
+        else if (chance(20))
+            caplen = short_capture(caplen, m.from, chance(50) ? 1 : 1 + below(TAILS));
         uint8_t head[CASE_PACKET];
         put32(head, m.linktype);
         put32(head + 4, below(2000000000u));
@@ -616,12 +628,27 @@ static void small_case(struct buffer *out, uint32_t at, int way, uint32_t times)
     write_packet(out, &p);
 }
 
+/* A case at the other end: a packet that reaches the unit, drawn, whose capture ends `less` bytes before it did. */
+static void tail_case(struct buffer *out, uint32_t less)
+{
+    static struct one_packet p;
+    draw_packet(&p);
+    p.caplen = short_capture(p.caplen, p.from, less);
+    write_packet(out, &p);
+}
+
 /* The `i`-th of the cases every draw holds; 0 when there is none left. */
 #define EDGES_NEAR 16                                    /* the lengths asked ROUNDS times */
 #define SMALL_NEAR 12                                    /* the bytes changed ROUNDS times */
 #define ROUNDS 3
+#define TAIL_ROUNDS 5
 static int swept_case(struct buffer *out, uint32_t i)
 {
+    if (i < TAILS * TAIL_ROUNDS) {
+        tail_case(out, 1 + i % TAILS);
+        return 1;
+    }
+    i -= TAILS * TAIL_ROUNDS;
     for (uint32_t round = 0; round < ROUNDS; round++) {
         uint32_t lengths = round == 0 ? EDGES : EDGES_NEAR, bytes = round == 0 ? SMALL_BYTES : SMALL_NEAR;
         if (i < lengths * EDGE_WAYS) {
