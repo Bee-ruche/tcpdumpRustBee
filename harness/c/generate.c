@@ -88,7 +88,13 @@ struct point { uint32_t test, packet; long offset, length; };  /* length: the un
 static struct test *tests;                              /* upstream's, then the ones found */
 static uint32_t test_count, upstream_count;
 static struct point *points;
-static uint32_t point_count;
+static uint32_t point_count, upstream_points;           /* (those of upstream's tests come first) */
+
+static void holds(const uint8_t *p, const uint8_t *end, uint32_t n)
+{
+    if ((size_t)(end - p) < n)
+        fail("the corpus ends inside a test");
+}
 
 static void load_tests(const uint8_t *p, const uint8_t *end)
 {
@@ -100,14 +106,19 @@ static void load_tests(const uint8_t *p, const uint8_t *end)
     tests = realloc(tests, (test_count + 1) * sizeof *tests);
     memset(tests + t, 0, (test_count - t) * sizeof *tests);
     for (; t < test_count; t++) {
-        uint32_t name = p[0] | p[1] << 8;
-        p += 2 + name;
-        uint32_t out = p[0] | p[1] << 8;
-        p += 2 + out;
+        for (int field = 0; field < 2; field++) {        /* its name, then its expected output's */
+            holds(p, end, 2);
+            uint32_t n = p[0] | p[1] << 8;
+            p += 2;
+            holds(p, end, n);
+            p += n;
+        }
+        holds(p, end, 4);
         uint32_t size = get32(p);
         const uint8_t *c = p + 4;
-        p += 4 + size;
-        if (p > end || case_check(c, size) != 0)
+        holds(c, end, size);
+        p = c + size;
+        if (case_check(c, size) != 0)
             fail("a test of the corpus is not a case");
         tests[t].header = c;
         for (uint32_t at = CASE_HEADER; at < size; at += CASE_PACKET + get32(c + at + 20))
@@ -148,6 +159,8 @@ static void load_reach(const char *unit)
         if (t >= test_count || pk < 1 || pk > tests[t].count)
             fail("the reach table names a packet the corpus does not hold");
         points[point_count++] = (struct point){t, pk - 1, off, len};
+        if (t < upstream_count && ++upstream_points != point_count)
+            fail("the reach table is not in the order of the tests");
     }
 }
 
@@ -180,7 +193,7 @@ static uint32_t made_most;
 static void keep(const uint8_t *c, size_t n)
 {
     if (made_count >= made_most)
-        fail("the unit's upstream tests make more cases than the manifest's count");
+        fail("the unit's tests, upstream's and those found, make more cases than the manifest's count");
     made[made_count].data = malloc(n);
     memcpy(made[made_count].data, c, n);
     made[made_count].len = (uint32_t)n;
@@ -453,13 +466,21 @@ static uint32_t short_capture(uint32_t caplen, uint32_t from, uint32_t less)
     return caplen < from + less ? (caplen < from ? caplen : from) : caplen - less;
 }
 
+/* A point drawn: at least half of the time one of upstream's tests. Theirs are whole messages, as programs send them, and
+ * a change in one goes deep into the unit; the packets found are the smallest that reach a line, and for some units many
+ * times as many. */
+static struct point draw_point(void)
+{
+    return points[below(chance(50) ? upstream_points : point_count)];
+}
+
 /* One drawn case of made packets into `out`: a test's header with flags drawn, then the unit's shape, one packet or a
  * few; some mutated from the unit's first byte on. */
 static void draw_made(struct buffer *out)
 {
     static struct made_packet m;
     uint8_t header[CASE_HEADER];
-    memcpy(header, tests[points[below(point_count)].test].header, CASE_HEADER);
+    memcpy(header, tests[draw_point().test].header, CASE_HEADER);
     draw_flags(header);
     header[16] = 0;                                      /* no -T: the port and the type say the protocol */
     out->len = 0;
@@ -494,11 +515,11 @@ static void draw_case(struct buffer *out)
     int what = (int)below(100);
     struct point pt;
     if (what < 85) {
-        pt = points[below(point_count)];
+        pt = draw_point();
     } else {
-        pt.test = below(test_count);
+        pt.test = below(upstream_count);
         if (tests[pt.test].count == 0)
-            pt = points[below(point_count)];
+            pt = draw_point();
         else
             pt.packet = below(tests[pt.test].count), pt.offset = -1, pt.length = -1;
     }
@@ -557,7 +578,7 @@ struct one_packet {
 
 static void draw_packet(struct one_packet *p)
 {
-    struct point pt = points[below(point_count)];
+    struct point pt = draw_point();
     const struct packet *pk = &tests[pt.test].packets[pt.packet];
     p->caplen = get32(pk->at + 20);
     p->len = get32(pk->at + 16);
@@ -806,7 +827,11 @@ static int reach_all(const char *reference)
             if (errno != EINTR)
                 fail("no wait");
         if (!WIFEXITED(status) || WEXITSTATUS(status) != 0) {
-            fprintf(stderr, "generate: the reference failed on upstream test number %u (status %d)\n", t, status);
+            if (t < upstream_count)
+                fprintf(stderr, "generate: the reference failed on upstream test number %u (status %d)\n", t, status);
+            else
+                fprintf(stderr, "generate: the reference failed on packet %u of harness/corpus/found.bin (status %d)\n",
+                        t - upstream_count, status);
             return 2;
         }
     }
@@ -845,7 +870,7 @@ int main(int argc, char **argv)
     for (size_t i = 0; i < sizeof shapes / sizeof shapes[0]; i++)
         if (strcmp(shapes[i].unit, argv[1]) == 0)
             shape = &shapes[i];
-    if (point_count == 0)
+    if (upstream_points == 0)
         fail("no upstream test reaches this unit");
     made = calloc((size_t)count, sizeof *made);
     made_most = (uint32_t)count;

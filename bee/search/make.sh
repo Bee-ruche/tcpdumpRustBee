@@ -5,7 +5,8 @@
 # it to harness/corpus/). In a container of the judge's image, without network, the project mounted read-only:
 #   docker run --rm --init --network none --cpus 6 --memory 5g --user "$(id -u):$(id -g)" -v "$PWD:/src:ro" \
 #     -v <out>:/out --entrypoint sh <the judge's image> /src/bee/search/make.sh /src /out <seconds a unit> [unit...]
-# The pools (<out>/pool/) are kept: a second run goes on from them. A unit's packets are written again whole.
+# The pools (<out>/pool/) are kept: a second run goes on from them. A unit's packets are written again whole. What is
+# built is kept too, until a file it is built from changes.
 set -eu
 LC_ALL=C
 export LC_ALL
@@ -17,7 +18,9 @@ jobs=$(nproc)
 work="$out/work"
 mkdir -p "$work/obj" "$out/pool" "$out/found" "$out/bin" "$out/ref"
 include="-DHAVE_CONFIG_H -I$src/harness/c -I$src/upstream -I$src/libpcap"
-if [ ! -x "$out/ref/reference" ]; then
+built=$(cd "$src" && find upstream libpcap harness bee/reference bee/search -type f -print0 | sort -z | xargs -0 cksum | cksum)
+if [ "$built" != "$(cat "$out/ref/built" 2> /dev/null)" ]; then
+    rm -f "$work"/obj/*.o
     mkdir -p "$work/reference"
     BEE_SRC="$src" BEE_OUT="$work/reference" sh "$src/bee/reference/build-reference"
     "$work/reference/generate" --reach-table > "$work/reach.txt"
@@ -46,6 +49,7 @@ bee_reach_end:
 X
     cc -c "$work/data.S" -o "$work/data.o"
     mv "$work/reference/reference" "$out/ref/reference"
+    echo "$built" > "$out/ref/built"
 fi
 wraps=$(grep -v '^#' "$src/harness/units.txt" | awk 'NF == 4 { printf " -Wl,--wrap=%s", $3 }')
 for name in tok2str bittok2str bittok2str_nosep tok2strary_internal uint2tokary_internal; do wraps="$wraps -Wl,--wrap=$name"; done

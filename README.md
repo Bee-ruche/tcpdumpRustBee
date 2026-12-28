@@ -22,8 +22,8 @@ upstream's C prints, byte for byte:
   C, run through it, reproduces all 606 expected outputs exactly (`bee/upstream-tests.sh`; checked on every pull
   request).
 - **Packets found for what those tests leave out.** Upstream's tests run a part of each dissector only. A search guided
-  by coverage (`bee/search/`) wrote 1546 more packets that reach the lines, the branches and the table entries they do
-  not; each is printed by the port and by the C, every time.
+  by coverage (`bee/search/`) wrote 1546 more packets that reach most of the lines they do not, and many more branches
+  and table entries; each is printed by the port and by the C, every time.
 - **Differential runs against the pure C build.** Two thousand cases drawn anew at each judgement: packets cut at each
   length from 0 to 47 bytes past the dissector's first one, packets with each of its first bytes set to each small
   value, and packets mutated from that byte on (flipped bits, edge values, packets and captures cut short, bytes
