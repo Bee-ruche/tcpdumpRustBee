@@ -2,9 +2,11 @@
  * The generator of cases: « generate <unit> <count> », the seed (64 hexadecimal digits) on its input, the cases
  * framed as the hive's judge reads them (<u32 length><case>…) in /cases/cases.
  *
- * What it draws for a unit, from the corpus of upstream's own tests (harness/corpus/tests.bin) and from the table
- * the reference's build wrote of which tests reach which unit (bee/reference/build-reference, harness/c/reach.c):
- *  1. fixed cases, in every draw: each upstream test whose packets reach the unit, whole, or cut into pieces of
+ * What it draws for a unit, from the corpus of upstream's own tests (harness/corpus/tests.bin), from the packets found
+ * to reach what these do not (harness/corpus/found.bin, written by bee/search/make.sh: each a test of one packet), and
+ * from the table the reference's build wrote of which tests reach which unit (bee/reference/build-reference,
+ * harness/c/reach.c):
+ *  1. fixed cases, in every draw: each test whose packets reach the unit, whole, or cut into pieces of
  *     consecutive packets that fit a case (only the pieces that reach the unit: the others print through C alone);
  *  2. cases at the edges, in every draw, as far as the count leaves room (swept_case): a packet that reaches the unit,
  *     drawn, that ends 0 bytes after the unit's first one, then 1, up to EDGES - 1: the packet, the length the unit is
@@ -15,7 +17,7 @@
  *  3. drawn cases, to the manifest's count: a packet that reaches the unit, mutated from the unit's first byte on
  *     (bits flipped, bytes and 16-bit fields overwritten, the capture or the packet itself cut short, bytes added,
  *     written again or left out), alone or after the packets before it in its test, with tcpdump's flags drawn; a
- *     packet that reaches it unmutated, with flags drawn; and a packet of any upstream test (the rest of tcpdump,
+ *     packet that reaches it unmutated, with flags drawn; and a packet of any test (the rest of tcpdump,
  *     around the unit, must print as before).
  *  4. for a unit that has a shape (harness/c/shapes.h), half of the drawn cases: one to three packets built from
  *     nothing for the unit's protocol, their types drawn and their lengths agreeing, some then mutated as above.
@@ -38,7 +40,7 @@
 
 #include "case.h"
 
-extern const uint8_t bee_corpus[], bee_corpus_end[], bee_reach[], bee_reach_end[];
+extern const uint8_t bee_corpus[], bee_corpus_end[], bee_found[], bee_found_end[], bee_reach[], bee_reach_end[];
 
 #define CASES bee_path("/cases/cases")
 #define REFERENCE bee_path("/ref/reference")
@@ -83,20 +85,21 @@ struct packet { const uint8_t *at; uint32_t size; };          /* CASE_PACKET byt
 struct test { const uint8_t *header; struct packet *packets; uint32_t count; };
 struct point { uint32_t test, packet; long offset, length; };  /* length: the unit's length argument, or -1 */
 
-static struct test *tests;
-static uint32_t test_count;
+static struct test *tests;                              /* upstream's, then the ones found */
+static uint32_t test_count, upstream_count;
 static struct point *points;
 static uint32_t point_count;
 
-static void load_corpus(void)
+static void load_tests(const uint8_t *p, const uint8_t *end)
 {
-    const uint8_t *p = bee_corpus, *end = bee_corpus_end;
     if (end - p < 8 || memcmp(p, "BEEC", 4) != 0)
         fail("the corpus is not one");
-    test_count = get32(p + 4);
+    uint32_t t = test_count;
+    test_count += get32(p + 4);
     p += 8;
-    tests = calloc(test_count, sizeof *tests);
-    for (uint32_t t = 0; t < test_count; t++) {
+    tests = realloc(tests, (test_count + 1) * sizeof *tests);
+    memset(tests + t, 0, (test_count - t) * sizeof *tests);
+    for (; t < test_count; t++) {
         uint32_t name = p[0] | p[1] << 8;
         p += 2 + name;
         uint32_t out = p[0] | p[1] << 8;
@@ -116,6 +119,13 @@ static void load_corpus(void)
             tests[t].packets[k].size = CASE_PACKET + get32(c + at + 20);
         }
     }
+}
+
+static void load_corpus(void)
+{
+    load_tests(bee_corpus, bee_corpus_end);
+    upstream_count = test_count;
+    load_tests(bee_found, bee_found_end);
 }
 
 /* The reach table: lines « test packet unit offset length » (test from 0, packet from 1, as the driver counts them;
@@ -218,7 +228,7 @@ static int reference_takes(const uint8_t *c, size_t n)
     return WIFEXITED(status) && WEXITSTATUS(status) == 0;
 }
 
-/* A fixed case is upstream's own, on which the reference ends well; one with a cut packet is asked first. */
+/* A fixed case is a test's, on which the reference ends well; one with a cut packet is asked first. */
 static void keep_fixed(const uint8_t *c, size_t n, int cut)
 {
     if (cut && !reference_takes(c, n)) {
@@ -724,13 +734,13 @@ static int first_difference(const char *cases, const char *expected, const char 
     return 0;
 }
 
-/* « generate --tests »: a line « number name expected-output » for each test of the corpus; « generate --test N »:
+/* « generate --tests »: a line « number name expected-output » for each test of upstream's; « generate --test N »:
  * test N's whole case on the standard output (bee/upstream-tests.sh). */
 static int list_tests(int which)
 {
     const uint8_t *p = bee_corpus + 8;
     load_corpus();
-    for (uint32_t t = 0; t < test_count; t++) {
+    for (uint32_t t = 0; t < upstream_count; t++) {
         uint32_t name = p[0] | p[1] << 8;
         const uint8_t *n = p + 2;
         uint32_t out = p[2 + name] | p[3 + name] << 8;

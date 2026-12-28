@@ -4,8 +4,8 @@
 #    upstream/), built with AddressSanitizer, each unit's C function linked through its reach wrapper
 #    (harness/c/reach.c), which prints nothing unless asked (« --reach »);
 #  - /out/generate: the generator of cases (harness/c/generate.c), with the corpus of upstream's tests
-#    (harness/corpus/tests.bin) and the reach table inside it: which upstream test's packets reach which unit, as the
-#    reference just printed it, every test run once.
+#    (harness/corpus/tests.bin), the packets found for the units (harness/corpus/found.bin, bee/search/) and the reach
+#    table inside it: which test's packets reach which unit, as the reference just printed it, every test run once.
 # (BEE_SRC and BEE_OUT name other folders than /src and /out: bee/check.sh gives them, the judge does not.)
 set -eu
 LC_ALL=C
@@ -36,10 +36,13 @@ for pass in first final; do
     cat > "$work/data.S" <<EOF
 	.section .rodata
 	.balign 16
-	.globl bee_corpus, bee_corpus_end, bee_reach, bee_reach_end
+	.globl bee_corpus, bee_corpus_end, bee_found, bee_found_end, bee_reach, bee_reach_end
 bee_corpus:
 	.incbin "$src/harness/corpus/tests.bin"
 bee_corpus_end:
+bee_found:
+	.incbin "$src/harness/corpus/found.bin"
+bee_found_end:
 bee_reach:
 	.incbin "$work/reach.txt"
 bee_reach_end:
