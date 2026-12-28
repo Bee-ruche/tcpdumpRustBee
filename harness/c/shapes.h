@@ -1022,6 +1022,66 @@ static void make_dvmrp(struct made_packet *m)
     m_ip_end(m);
 }
 
+/* ------------------------------------------------------------------ IGRP: three counts, and the routes they count */
+
+static void make_igrp(struct made_packet *m)
+{
+    uint32_t count[3], routes = 0;
+    for (int i = 0; i < 3; i++) {
+        count[i] = chance(90) ? below(4) : (uint32_t)next64() & 0xffff;
+        routes += count[i] < 4 ? count[i] : 0;
+    }
+    if (chance(30))                                         /* more routes than counted, or fewer */
+        routes = below(8);
+    m_ip(m, 9);
+    m8(m, chance(85) ? 0x10 | (1 + below(2)) : (uint32_t)next64());
+    m8(m, (uint32_t)next64()); m16(m, (uint32_t)next64());
+    for (int i = 0; i < 3; i++)
+        m16(m, count[i]);
+    m16(m, (uint32_t)next64());
+    while (routes--) {
+        m_random(m, 3);
+        m24(m, chance(30) ? below(3) : (uint32_t)next64());  /* the delay, then the bandwidth: none, or small */
+        m24(m, chance(30) ? below(3) : (uint32_t)next64());
+        m_random(m, 5);
+    }
+    if (chance(20))
+        m_random(m, below(14));                             /* a route cut short */
+    m_ip_end(m);
+}
+
+/* ------------------------------------------------------------------ M3UA: SCTP's data, a message, its parameters */
+
+static void make_m3ua(struct made_packet *m)
+{
+    static const uint16_t classes[] = {0, 1, 2, 3, 4, 9};
+    static const uint16_t tags[] = {0x0006, 0x0006, 0x0006, 0x0013, 0x0013, 0x0200, 0x0200, 0x0004, 0x0007, 0x0009, 0x000b,
+        0x000c, 0x000d, 0x0011, 0x0012, 0x0204, 0x0205, 0x0206, 0x0207, 0x0208, 0x0209, 0x020a, 0x020b, 0x020c, 0x020e,
+        0x0210, 0x0212, 0x0213};
+    uint32_t start, size, class = PICK(classes, 256), kind = chance(90) ? below(8) : below(256);
+    m_ip(m, 132);
+    m_random(m, 12);                                        /* SCTP's header: ports, tag, checksum */
+    m8(m, 0); m8(m, chance(90) ? 3 : below(8)); m16(m, 0);  /* a data chunk: its length is written below */
+    m_random(m, 8); m32(m, 3);
+    m->from = start = m->n;
+    m8(m, chance(95) ? 1 : below(256)); m8(m, 0); m8(m, class); m8(m, kind); m32(m, 0);
+    for (uint32_t i = below(5); i > 0; i--) {
+        size = chance(60) ? below(9) : below(40);
+        m16(m, PICK(tags, 65536)); m16(m, chance(93) ? 4 + size : below(8));
+        m_random(m, size);
+        while ((m->n - start) % 4 != 0 && chance(97))       /* the padding */
+            m8(m, 0);
+    }
+    if (chance(10))
+        m_random(m, 1 + below(4));                          /* a parameter cut short */
+    size = m->n - start;
+    m_set16(m, start + 6, chance(92) ? size : below(64));
+    m_set16(m, start - 14, 16 + size);
+    while ((m->n - start) % 4 != 0)
+        m8(m, 0);
+    m_ip_end(m);
+}
+
 /* ------------------------------------------------------------------ the units that have a shape */
 
 struct shape { const char *unit; void (*make)(struct made_packet *); };
@@ -1040,4 +1100,6 @@ static const struct shape shapes[] = {
     {"lmp", make_lmp},
     {"wb", make_wb},
     {"dvmrp", make_dvmrp},
+    {"igrp", make_igrp},
+    {"m3ua", make_m3ua},
 };
