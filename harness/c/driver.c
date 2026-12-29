@@ -13,11 +13,15 @@
  *   driver --one           one case on standard input (no framing), its answer on standard output
  *   driver --reach         (the reference only) one case on standard input; for each packet that reached a unit's
  *                          dissector, a line « packet unit offset » on standard output (harness/c/reach.c)
+ *   driver --serve         (the reference only) cases on standard input, framed as /cases/cases; for each, one byte on
+ *                          standard output: 'y' where it prints and ends well within two seconds, 'n' otherwise
  *
- * Each case is printed by a fresh process image: after a case, the driver executes itself again for the next one
- * (the same process, so the judge's bound of one process holds). tcpdump's dissectors keep state between packets
- * (TCP sequence numbers, NFS transaction ids, -ttt's previous time stamp): a fresh image per case makes each answer
- * depend on its own case alone, whatever order the judge runs the cases in.
+ * Each case is printed by a program that has printed no other: a fresh image of a unit's driver, a child of the
+ * reference's. tcpdump's dissectors keep state between packets (TCP
+ * sequence numbers, NFS transaction ids, -ttt's previous time stamp): so each answer depends on its own case alone,
+ * whatever order the judge runs the cases in. A unit's driver executes itself again after a case, for the next one
+ * (the same process, so the judge's bound of one process holds). The reference, which AddressSanitizer makes slow to
+ * start and which has room for processes, starts once and prints no case itself: a child of its own prints each.
  */
 #include <config.h>
 
@@ -31,6 +35,7 @@
 #include <time.h>
 #include <unistd.h>
 #include <sys/stat.h>
+#include <sys/wait.h>
 
 #include "netdissect-stdinc.h"
 #include "netdissect.h"
@@ -159,7 +164,7 @@ static void print_case(const uint8_t *c, size_t n)
     }
 }
 
-/* ------------------------------------------------------------------ the judge's mode: a chain of images */
+/* ------------------------------------------------------------------ the judge's mode */
 
 static int read_all(int fd, void *buffer, size_t n, off_t at)
 {
@@ -187,7 +192,9 @@ static int write_all(int fd, const void *buffer, size_t n)
     return 0;
 }
 
-static int judge_mode(char **argv, unsigned long index, unsigned long long offset)
+/* The case at byte OFFSET of the judge's file, printed, its answer added to the answers: its length in *N. 0 when it
+ * went well, 1 when the file ends at OFFSET (every case answered, or none given: nothing written), 2 otherwise. */
+static int answer_case(unsigned long index, unsigned long long offset, uint32_t *n)
 {
     static uint8_t c[CASE_MAX];
     uint8_t length[4], frame[9];
@@ -196,14 +203,14 @@ static int judge_mode(char **argv, unsigned long index, unsigned long long offse
     if (fd < 0 || fstat(fd, &st) != 0)
         return 2;
     if ((unsigned long long)st.st_size == offset)
-        return 0;                                   /* every case answered (or none given: nothing written) */
+        return 1;
     if (read_all(fd, length, 4, (off_t)offset) != 0)
         return 2;
-    uint32_t n = get32(length);
-    if (n > CASE_MAX || read_all(fd, c, n, (off_t)offset + 4) != 0 || case_check(c, n) != 0)
+    *n = get32(length);
+    if (*n > CASE_MAX || read_all(fd, c, *n, (off_t)offset + 4) != 0 || case_check(c, *n) != 0)
         return 2;
     close(fd);
-    print_case(c, n);
+    print_case(c, *n);
     int out = open(ANSWERS, O_WRONLY | O_CREAT | (index == 0 ? O_TRUNC : O_APPEND), 0644);
     if (out < 0)
         return 2;
@@ -212,6 +219,54 @@ static int judge_mode(char **argv, unsigned long index, unsigned long long offse
     put32(frame + 5, (uint32_t)answer_len);
     if (write_all(out, frame, 9) != 0 || write_all(out, answer, answer_len) != 0 || close(out) != 0)
         return 2;
+    return 0;
+}
+
+#ifdef BEE_REFERENCE
+/* What a child ends with once its case is printed to its end: no status a dissector that stops by itself would give. */
+#define PRINTED 100
+
+/* Every case, each printed by a child: the parent reads where the next one starts, and prints none. */
+static int judge_mode(void)
+{
+    unsigned long long offset = 0;
+    int fd = open(CASES, O_RDONLY);
+    struct stat st;
+    if (fd < 0 || fstat(fd, &st) != 0)
+        return 2;
+    for (unsigned long index = 0; offset != (unsigned long long)st.st_size; index++) {
+        uint8_t length[4];
+        uint32_t n;
+        int status;
+        pid_t child = fork();
+        if (child < 0)
+            return 2;
+        if (child == 0) {
+            int said = answer_case(index, offset, &n);
+            _exit(said == 0 ? PRINTED : 2);
+        }
+        while (waitpid(child, &status, 0) < 0)
+            if (errno != EINTR)
+                return 2;
+        if (!WIFEXITED(status) || WEXITSTATUS(status) != PRINTED) {
+            fprintf(stderr, "driver: case %lu was not printed to its end: %s %d\n", index,
+                    WIFEXITED(status) ? "exit status" : "signal", WIFEXITED(status) ? WEXITSTATUS(status) : WTERMSIG(status));
+            return WIFEXITED(status) && WEXITSTATUS(status) != 0 ? WEXITSTATUS(status) : 2;
+        }
+        if (read_all(fd, length, 4, (off_t)offset) != 0)
+            return 2;
+        offset += 4 + (unsigned long long)get32(length);
+    }
+    return 0;
+}
+#else
+/* One case, then the same process for the next one, a fresh image of it. */
+static int judge_mode(char **argv, unsigned long index, unsigned long long offset)
+{
+    uint32_t n = 0;
+    int said = answer_case(index, offset, &n);
+    if (said != 0)
+        return said == 1 ? 0 : said;
     char i[32], o[32];
     snprintf(i, sizeof i, "%lu", index + 1);
     snprintf(o, sizeof o, "%llu", offset + 4 + n);
@@ -219,6 +274,7 @@ static int judge_mode(char **argv, unsigned long index, unsigned long long offse
     execv("/proc/self/exe", next);
     return 2;                                       /* the image could not be executed again */
 }
+#endif
 
 static size_t read_stdin(uint8_t *c, size_t most)
 {
@@ -241,6 +297,44 @@ const char *__asan_default_options(void)
 /* --one and --reach take a whole upstream test too (bee/upstream-tests.sh), not only a judge's case. */
 #define WHOLE_MAX (64u << 20)
 
+#ifdef BEE_REFERENCE
+/* The generator's question, case after case (harness/c/generate.c, reference_takes): whether upstream's C prints the
+ * case to its end, asked of a child each time, its output unread. Ends with 0 when the input ends between two cases. */
+static int serve(void)
+{
+    static uint8_t c[CASE_MAX];
+    uint8_t length[4];
+    answer_most = WHOLE_MAX;
+    for (;;) {
+        size_t got = read_stdin(length, 4);
+        if (got == 0)
+            return 0;
+        uint32_t n = get32(length);
+        if (got != 4 || n > CASE_MAX || read_stdin(c, n) != n)
+            return 2;
+        int status;
+        pid_t child = fork();
+        if (child < 0)
+            return 2;
+        if (child == 0) {
+            int null = open("/dev/null", O_RDWR);
+            if (null < 0 || dup2(null, 0) < 0 || dup2(null, 1) < 0 || dup2(null, 2) < 0)
+                _exit(2);
+            alarm(2);
+            if (case_check(c, n) != 0)
+                _exit(3);
+            print_case(c, n);
+            _exit(write_all(1, answer, answer_len) == 0 ? PRINTED : 2);
+        }
+        while (waitpid(child, &status, 0) < 0)
+            if (errno != EINTR)
+                return 2;
+        if (write_all(1, WIFEXITED(status) && WEXITSTATUS(status) == PRINTED ? "y" : "n", 1) != 0)
+            return 2;
+    }
+}
+#endif
+
 int main(int argc, char **argv)
 {
     uint8_t *c;
@@ -249,8 +343,13 @@ int main(int argc, char **argv)
     tzset();
     if (nd_init(NULL, 0) != 0)
         return 2;
+#ifdef BEE_REFERENCE
+    if (argc == 2 && strcmp(argv[1], "--serve") == 0)
+        return serve();
+#else
     if (argc == 4 && strcmp(argv[1], "--at") == 0)
         return judge_mode(argv, strtoul(argv[2], NULL, 10), strtoull(argv[3], NULL, 10));
+#endif
     if (argc == 2 && (strcmp(argv[1], "--one") == 0 || strcmp(argv[1], "--reach") == 0)) {
         answer_most = WHOLE_MAX;
         c = malloc(WHOLE_MAX + 1);
@@ -274,6 +373,10 @@ int main(int argc, char **argv)
         return write_all(1, answer, answer_len) == 0 ? 0 : 2;
     }
     if (argc <= 2)
+#ifdef BEE_REFERENCE
+        return judge_mode();
+#else
         return judge_mode(argv, 0, 0);
+#endif
     return 3;
 }
