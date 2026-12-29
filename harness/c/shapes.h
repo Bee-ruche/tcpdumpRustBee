@@ -563,10 +563,11 @@ static void make_vqp(struct made_packet *m)
     m_udp_end(m);
 }
 
+/* One PDU. INNER: 1 for the one an error report is about, 2 for an error report that ends at an edge, 0 for any. */
 static void m_rpki_pdu(struct made_packet *m, int inner)
 {
     static const uint16_t types[] = {0, 1, 2, 3, 4, 6, 7, 8, 10, 10, 10};
-    uint32_t type = PICK(types, 256), at = m->n, body;
+    uint32_t type = inner == 2 ? 10 : PICK(types, 256), at = m->n, body, total, ends[4];
     m8(m, chance(94) ? 0 : 1 + below(3));
     m8(m, type);
     m16(m, chance(80) ? below(9) : (uint32_t)next64());
@@ -575,16 +576,25 @@ static void m_rpki_pdu(struct made_packet *m, int inner)
     if (type == 10) {                                       /* an error report: the PDU it is about, and a text */
         uint32_t where = m->n, length;
         m32(m, 0);
-        if (!inner && chance(75))
+        ends[0] = m->n - at;
+        if (inner != 1 && chance(75))
             m_rpki_pdu(m, 1);
+        ends[1] = m->n - at;
         length = m->n - where - 4;
         m_set16(m, where + 2, chance(90) ? length : length + below(40));
-        length = below(24);
+        length = inner == 2 && chance(50) ? 0 : below(24);   /* (a text of none: the one that shows a report cut in its length) */
         m32(m, chance(90) ? length : length + 1 + below(40));
+        ends[2] = m->n - at;
         m_text(m, length);
     } else
         m_random(m, chance(88) ? body : below(30));
-    m_set16(m, at + 6, chance(92) ? m->n - at : below(64));
+    ends[3] = m->n - at;
+    total = chance(92) ? ends[3] : below(64);
+    if (type == 10 && (inner == 2 || chance(25))) {         /* a report that says it ends where one of its fields does, or a byte beside */
+        total = ends[below(4)];
+        total = total + below(3) - 1;
+    }
+    m_set16(m, at + 6, total);
 }
 
 static void make_rpki_rtr(struct made_packet *m)
@@ -598,6 +608,8 @@ static void make_rpki_rtr(struct made_packet *m)
     m32(m, (uint32_t)next64()); m32(m, (uint32_t)next64());
     m16(m, 0x5018); m16(m, (uint32_t)next64()); m16(m, 0); m16(m, 0);
     m->from = m->n;
+    if (chance(40))
+        m_rpki_pdu(m, 2);
     for (uint32_t i = 1 + below(5); i > 0; i--)
         m_rpki_pdu(m, 0);
     if (chance(10))
@@ -788,6 +800,67 @@ static void make_slow(struct made_packet *m)
     } else
         m_random(m, below(40));
     m_short(m);
+}
+
+/* ------------------------------------------------------------------ CDP */
+
+/* One address: IPv4 by its NLPID, IPv6 by its LLC and SNAP header, or of another protocol, its lengths drawn. The first
+ * two are told by all their fields: now and then the type, the protocol or the address length is another one, and the
+ * address is of no known kind. */
+static void m_cdp_address(struct made_packet *m)
+{
+    static const uint8_t ipv6[] = {0xaa, 0xaa, 0x03, 0x00, 0x00, 0x00, 0x86, 0xdd};
+    uint32_t kind = below(100), odd = chance(25) ? 1 + below(4) : 0, al;
+    if (kind < 40) {
+        m8(m, odd == 1 ? below(4) : 1); m8(m, 1); m8(m, odd == 2 ? below(256) : 0xcc);
+        al = odd == 3 ? below(20) : 4;
+    } else if (kind < 80) {
+        uint32_t at = odd == 2 ? below(8) : 8;
+        m8(m, odd == 1 ? below(4) : 2); m8(m, 8);
+        for (uint32_t i = 0; i < 8; i++)
+            m8(m, i == at ? below(256) : ipv6[i]);
+        al = odd == 3 ? below(20) : 16;
+    } else {
+        uint32_t pl = below(12);
+        m8(m, chance(80) ? 1 + below(2) : below(256)); m8(m, pl); m_random(m, pl);
+        al = below(20);
+    }
+    m16(m, al);
+    m_random(m, odd == 4 ? below(al + 1) : al);              /* (now and then fewer bytes than it says) */
+}
+
+static void make_cdp(struct made_packet *m)
+{
+    m->n = 0;
+    m->linktype = 1;            /* DLT_EN10MB, IEEE 802.3: a length, then LLC and SNAP */
+    m8(m, 0x01); m8(m, 0x00); m8(m, 0x0c); m24(m, 0xcccccc);
+    m_random(m, 6);
+    m16(m, 0);
+    m24(m, 0xaaaa03); m24(m, 0x00000c); m16(m, 0x2000);
+    m->from = m->n;
+    m8(m, 1 + below(2)); m8(m, (uint32_t)next64()); m16(m, (uint32_t)next64());
+    for (uint32_t i = 1 + below(5); i > 0; i--) {
+        uint32_t type = chance(45) ? (chance(50) ? 0x02 : 0x16) : chance(95) ? 1 + below(0x17) : below(65536), at = m->n;
+        m16(m, type); m16(m, 0);
+        if (type == 0x02 || type == 0x16) {
+            uint32_t count = below(5);
+            m32(m, chance(92) ? count : below(8));
+            while (count--)
+                m_cdp_address(m);
+            if (chance(8))
+                m_random(m, below(6));                      /* stray data */
+        } else if (type == 0x07)
+            m_random(m, chance(80) ? 5 * below(4) : below(16));
+        else if (type == 0x04 || type == 0x11)
+            m_random(m, chance(85) ? 4 : below(8));
+        else if ((type >= 0x0a && type <= 0x13) || type == 0x17)
+            m_random(m, 1 + below(4));
+        else
+            m_text(m, below(24));
+        m_set16(m, at + 2, chance(95) ? m->n - at : below(m->n - at + 4));
+    }
+    m_short(m);
+    m_set16(m, 12, m->n - 14);
 }
 
 static void make_eigrp(struct made_packet *m)
@@ -1129,6 +1202,64 @@ static void make_ssh(struct made_packet *m)
     m_ip_end(m);
 }
 
+/* ------------------------------------------------------------------ RESP */
+
+/* A length in text and its line's end: the one given, or now and then another, at an edge of what an int holds, of what
+ * the printer takes for « null » and « negative », or of no digit. */
+static void m_resp_length(struct made_packet *m, uint32_t length)
+{
+    static const char *edges[] = {"-1", "-1", "-2", "-0", "-", "", "2147483639", "2147483640", "2147483646", "2147483647",
+                                  "2147483648", "2147483649", "2147483650", "21474836470", "-2147483647",
+                                  "-2147483648", "-2147483649", "99999999999", "00", "0x1", " 1"};
+    static const char *ends[] = {"\r", "\n", "\n\r", "\rx", "x\n", ""};
+    char text[16];
+    snprintf(text, sizeof text, "%u", length);
+    for (const char *c = chance(75) ? text : edges[below(sizeof edges / sizeof edges[0])]; *c; c++)
+        m8(m, (uint8_t)*c);
+    for (const char *c = chance(94) ? "\r\n" : ends[below(sizeof ends / sizeof ends[0])]; *c; c++)
+        m8(m, (uint8_t)*c);
+}
+
+static void m_resp_value(struct made_packet *m, int depth)
+{
+    static const char ops[] = "+-:";
+    uint32_t kind = below(100), n;
+    if (kind < 30) {                                        /* a line: simple string, error, integer */
+        m8(m, (uint8_t)ops[below(3)]);
+        m_text(m, below(20));
+        m8(m, '\r'); m8(m, '\n');
+    } else if (kind < 65) {                                 /* a bulk string */
+        n = below(24);
+        m8(m, '$'); m_resp_length(m, n);
+        m_text(m, n);
+        m8(m, '\r'); m8(m, chance(95) ? '\n' : below(256));
+    } else if (kind < 90 && depth < 3) {                    /* an array */
+        n = below(4);
+        m8(m, '*'); m_resp_length(m, n);
+        while (n--)
+            m_resp_value(m, depth + 1);
+    } else {                                                /* a line of its own words */
+        m_text(m, below(20));
+        m8(m, chance(50) ? '\r' : '\n');
+        if (chance(50))
+            m8(m, '\n');
+    }
+}
+
+static void make_resp(struct made_packet *m)
+{
+    m_ip(m, 6);
+    m16(m, 1024 + below(60000)); m16(m, 6379);
+    m_random(m, 8);
+    m8(m, 0x50); m8(m, 0x18);
+    m_random(m, 4); m16(m, 0);
+    m->from = m->n;
+    for (uint32_t i = 1 + below(4); i > 0; i--)
+        m_resp_value(m, 0);
+    m_short(m);
+    m_ip_end(m);
+}
+
 static void make_hsrp(struct made_packet *m)
 {
     static const uint16_t states[] = {0, 1, 2, 4, 8, 16};
@@ -1220,6 +1351,7 @@ static const struct shape shapes[] = {
     {"vqp", make_vqp},
     {"lwres", make_lwres},
     {"slow", make_slow},
+    {"cdp", make_cdp},
     {"eigrp", make_eigrp},
     {"lmp", make_lmp},
     {"wb", make_wb},
@@ -1228,6 +1360,7 @@ static const struct shape shapes[] = {
     {"m3ua", make_m3ua},
     {"syslog", make_syslog},
     {"ssh", make_ssh},
+    {"resp", make_resp},
     {"hsrp", make_hsrp},
     {"kerberos", make_kerberos},
     {"loopback", make_loopback},
