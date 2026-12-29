@@ -1,8 +1,8 @@
 # The tooling of tcpdumpRustBee
 
 - `reference/`: what the hive's judge reads of this project: `project.json` (the units, their bounds, the image the
-  judge uses), `build-reference` (upstream's C with AddressSanitizer, and the generator of cases with the corpus and
-  the reach table inside it), `build-unit` (one unit's hybrid build; it also holds the project's rule on what a
+  judge uses), `build-reference` (upstream's C with AddressSanitizer, and the generator of cases with the corpus, the
+  packets found and the reach table inside it), `build-unit` (one unit's hybrid build; it also holds the project's rule on what a
   unit's file may hold: `port/UNITS.md`), `sources.sh` (the C files of tcpdump's printing path). The judge is the
   hive's (`docs/reference-judge.md` of Bee-ruche/hive): it runs these scripts in containers without network.
 - `check.sh`: the quick check of one unit, for who writes it: the same scripts, on cases drawn now, then upstream's
@@ -11,6 +11,10 @@
   files. Through the reference: 606 of 606.
 - `corpus/`: how the corpus (`harness/corpus/tests.bin`, `TESTS.md`) is written from `upstream/tests/`, with the
   system's libpcap, in an image of its own (`corpus/Dockerfile`; the judge's images hold no libpcap).
+- `search/`: how the packets of `harness/corpus/found.bin` were found: `make.sh` runs `search.c` on each unit, which
+  changes the packets that reach it and keeps those that reach something new in upstream's C (a line's edge, a table's
+  entry), then chooses few that reach all of it. The search draws, so a second run writes other packets: the file is
+  kept, not written again by the check. Run it again when a unit is added, or when upstream moves.
 - `units/make-glue.sh`: writes each unit's glue, blank and reach wrapper from `harness/units.txt`.
 - `sandbox/`: where project code runs on your machine, and nowhere else.
 - `../.github/workflows/judge-check.yml`: on each pull request, the corpus and the glue written again and compared,
