@@ -2,9 +2,11 @@
  * The generator of cases: « generate <unit> <count> », the seed (64 hexadecimal digits) on its input, the cases
  * framed as the hive's judge reads them (<u32 length><case>…) in /cases/cases.
  *
- * What it draws for a unit, from the corpus of upstream's own tests (harness/corpus/tests.bin) and from the table
- * the reference's build wrote of which tests reach which unit (bee/reference/build-reference, harness/c/reach.c):
- *  1. fixed cases, in every draw: each upstream test whose packets reach the unit, whole, or cut into pieces of
+ * What it draws for a unit, from the corpus of upstream's own tests (harness/corpus/tests.bin), from the packets found
+ * to reach what these do not (harness/corpus/found.bin, written by bee/search/make.sh: each a test of one packet), and
+ * from the table the reference's build wrote of which tests reach which unit (bee/reference/build-reference,
+ * harness/c/reach.c):
+ *  1. fixed cases, in every draw: each test whose packets reach the unit, whole, or cut into pieces of
  *     consecutive packets that fit a case (only the pieces that reach the unit: the others print through C alone);
  *  2. cases at the edges, in every draw, as far as the count leaves room (swept_case): a packet that reaches the unit,
  *     drawn, that ends 0 bytes after the unit's first one, then 1, up to EDGES - 1: the packet, the length the unit is
@@ -15,13 +17,13 @@
  *  3. drawn cases, to the manifest's count: a packet that reaches the unit, mutated from the unit's first byte on
  *     (bits flipped, bytes and 16-bit fields overwritten, the capture or the packet itself cut short, bytes added,
  *     written again or left out), alone or after the packets before it in its test, with tcpdump's flags drawn; a
- *     packet that reaches it unmutated, with flags drawn; and a packet of any upstream test (the rest of tcpdump,
+ *     packet that reaches it unmutated, with flags drawn; and a packet of any test (the rest of tcpdump,
  *     around the unit, must print as before).
  *  4. for a unit that has a shape (harness/c/shapes.h), half of the drawn cases: one to three packets built from
  *     nothing for the unit's protocol, their types drawn and their lengths agreeing, some then mutated as above.
  * A packet larger than any case is not left out: its capture is cut to what a case holds, its length on the wire
  * kept, as a smaller snapshot length would have captured it.
- * Each drawn case is first run by the reference (/ref/reference --one, built with AddressSanitizer): a case on
+ * Each drawn case is first run by the reference (/ref/reference --serve, built with AddressSanitizer): a case on
  * which upstream's C itself fails (a crash, a sanitizer's report, no end within two seconds) is drawn again (one of
  * the second kind is left out). The fixed and the drawn cases are shuffled together.
  */
@@ -38,7 +40,7 @@
 
 #include "case.h"
 
-extern const uint8_t bee_corpus[], bee_corpus_end[], bee_reach[], bee_reach_end[];
+extern const uint8_t bee_corpus[], bee_corpus_end[], bee_found[], bee_found_end[], bee_reach[], bee_reach_end[];
 
 #define CASES bee_path("/cases/cases")
 #define REFERENCE bee_path("/ref/reference")
@@ -83,28 +85,40 @@ struct packet { const uint8_t *at; uint32_t size; };          /* CASE_PACKET byt
 struct test { const uint8_t *header; struct packet *packets; uint32_t count; };
 struct point { uint32_t test, packet; long offset, length; };  /* length: the unit's length argument, or -1 */
 
-static struct test *tests;
-static uint32_t test_count;
+static struct test *tests;                              /* upstream's, then the ones found */
+static uint32_t test_count, upstream_count;
 static struct point *points;
-static uint32_t point_count;
+static uint32_t point_count, upstream_points;           /* (those of upstream's tests come first) */
 
-static void load_corpus(void)
+static void holds(const uint8_t *p, const uint8_t *end, uint32_t n)
 {
-    const uint8_t *p = bee_corpus, *end = bee_corpus_end;
+    if ((size_t)(end - p) < n)
+        fail("the corpus ends inside a test");
+}
+
+static void load_tests(const uint8_t *p, const uint8_t *end)
+{
     if (end - p < 8 || memcmp(p, "BEEC", 4) != 0)
         fail("the corpus is not one");
-    test_count = get32(p + 4);
+    uint32_t t = test_count;
+    test_count += get32(p + 4);
     p += 8;
-    tests = calloc(test_count, sizeof *tests);
-    for (uint32_t t = 0; t < test_count; t++) {
-        uint32_t name = p[0] | p[1] << 8;
-        p += 2 + name;
-        uint32_t out = p[0] | p[1] << 8;
-        p += 2 + out;
+    tests = realloc(tests, (test_count + 1) * sizeof *tests);
+    memset(tests + t, 0, (test_count - t) * sizeof *tests);
+    for (; t < test_count; t++) {
+        for (int field = 0; field < 2; field++) {        /* its name, then its expected output's */
+            holds(p, end, 2);
+            uint32_t n = p[0] | p[1] << 8;
+            p += 2;
+            holds(p, end, n);
+            p += n;
+        }
+        holds(p, end, 4);
         uint32_t size = get32(p);
         const uint8_t *c = p + 4;
-        p += 4 + size;
-        if (p > end || case_check(c, size) != 0)
+        holds(c, end, size);
+        p = c + size;
+        if (case_check(c, size) != 0)
             fail("a test of the corpus is not a case");
         tests[t].header = c;
         for (uint32_t at = CASE_HEADER; at < size; at += CASE_PACKET + get32(c + at + 20))
@@ -116,6 +130,13 @@ static void load_corpus(void)
             tests[t].packets[k].size = CASE_PACKET + get32(c + at + 20);
         }
     }
+}
+
+static void load_corpus(void)
+{
+    load_tests(bee_corpus, bee_corpus_end);
+    upstream_count = test_count;
+    load_tests(bee_found, bee_found_end);
 }
 
 /* The reach table: lines « test packet unit offset length » (test from 0, packet from 1, as the driver counts them;
@@ -138,6 +159,8 @@ static void load_reach(const char *unit)
         if (t >= test_count || pk < 1 || pk > tests[t].count)
             fail("the reach table names a packet the corpus does not hold");
         points[point_count++] = (struct point){t, pk - 1, off, len};
+        if (t < upstream_count && ++upstream_points != point_count)
+            fail("the reach table is not in the order of the tests");
     }
 }
 
@@ -170,55 +193,65 @@ static uint32_t made_most;
 static void keep(const uint8_t *c, size_t n)
 {
     if (made_count >= made_most)
-        fail("the unit's upstream tests make more cases than the manifest's count");
+        fail("the unit's tests, upstream's and those found, make more cases than the manifest's count");
     made[made_count].data = malloc(n);
     memcpy(made[made_count].data, c, n);
     made[made_count].len = (uint32_t)n;
     made_count++;
 }
 
-/* Whether the reference prints the case and ends well within two seconds (1), or not (0). */
-static int reference_takes(const uint8_t *c, size_t n)
+static void tell(int fd, const uint8_t *bytes, size_t n)
 {
-    int in[2];
-    if (pipe(in) != 0)
-        fail("no pipe");
-    pid_t child = fork();
-    if (child < 0)
-        fail("no fork");
-    if (child == 0) {
-        int null = open("/dev/null", O_WRONLY);
-        dup2(in[0], 0);
-        if (null >= 0) {
-            dup2(null, 1);
-            dup2(null, 2);
-        }
-        close(in[0]);
-        close(in[1]);
-        alarm(2);
-        execl(REFERENCE, REFERENCE, "--one", (char *)NULL);
-        _exit(127);
-    }
-    close(in[0]);
-    signal(SIGPIPE, SIG_IGN);
     size_t done = 0;
     while (done < n) {
-        ssize_t w = write(in[1], c + done, n - done);
+        ssize_t w = write(fd, bytes + done, n - done);
+        if (w < 0 && errno == EINTR)
+            continue;
         if (w <= 0)
-            break;
+            fail("the reference could not be run, or stopped");
         done += (size_t)w;
     }
-    close(in[1]);
-    int status;
-    while (waitpid(child, &status, 0) < 0)
-        if (errno != EINTR)
-            fail("no wait");
-    if (WIFEXITED(status) && WEXITSTATUS(status) == 127)
-        fail("the reference could not be run");
-    return WIFEXITED(status) && WEXITSTATUS(status) == 0;
 }
 
-/* A fixed case is upstream's own, on which the reference ends well; one with a cut packet is asked first. */
+/* Whether the reference prints the case and ends well within two seconds (1), or not (0). It is started once, at the
+ * first question (AddressSanitizer makes it slow to start), and prints each case in a child of its own (driver --serve). */
+static int reference_takes(const uint8_t *c, size_t n)
+{
+    static int ask = -1, heard = -1;
+    if (ask < 0) {
+        int in[2], out[2];
+        if (pipe(in) != 0 || pipe(out) != 0)
+            fail("no pipe");
+        pid_t child = fork();
+        if (child < 0)
+            fail("no fork");
+        if (child == 0) {
+            dup2(in[0], 0);
+            dup2(out[1], 1);
+            close(in[0]); close(in[1]); close(out[0]); close(out[1]);
+            execl(REFERENCE, REFERENCE, "--serve", (char *)NULL);
+            _exit(127);
+        }
+        close(in[0]);
+        close(out[1]);
+        signal(SIGPIPE, SIG_IGN);
+        ask = in[1];
+        heard = out[0];
+    }
+    uint8_t length[4], said;
+    ssize_t got;
+    put32(length, (uint32_t)n);
+    tell(ask, length, 4);
+    tell(ask, c, n);
+    do
+        got = read(heard, &said, 1);
+    while (got < 0 && errno == EINTR);
+    if (got != 1 || (said != 'y' && said != 'n'))
+        fail("the reference could not be run, or stopped");
+    return said == 'y';
+}
+
+/* A fixed case is a test's, on which the reference ends well; one with a cut packet is asked first. */
 static void keep_fixed(const uint8_t *c, size_t n, int cut)
 {
     if (cut && !reference_takes(c, n)) {
@@ -443,13 +476,21 @@ static uint32_t short_capture(uint32_t caplen, uint32_t from, uint32_t less)
     return caplen < from + less ? (caplen < from ? caplen : from) : caplen - less;
 }
 
+/* A point drawn: at least half of the time one of upstream's tests. Theirs are whole messages, as programs send them, and
+ * a change in one goes deep into the unit; the packets found are the smallest that reach a line, and for some units many
+ * times as many. */
+static struct point draw_point(void)
+{
+    return points[below(chance(50) ? upstream_points : point_count)];
+}
+
 /* One drawn case of made packets into `out`: a test's header with flags drawn, then the unit's shape, one packet or a
  * few; some mutated from the unit's first byte on. */
 static void draw_made(struct buffer *out)
 {
     static struct made_packet m;
     uint8_t header[CASE_HEADER];
-    memcpy(header, tests[points[below(point_count)].test].header, CASE_HEADER);
+    memcpy(header, tests[draw_point().test].header, CASE_HEADER);
     draw_flags(header);
     header[16] = 0;                                      /* no -T: the port and the type say the protocol */
     out->len = 0;
@@ -484,11 +525,11 @@ static void draw_case(struct buffer *out)
     int what = (int)below(100);
     struct point pt;
     if (what < 85) {
-        pt = points[below(point_count)];
+        pt = draw_point();
     } else {
-        pt.test = below(test_count);
+        pt.test = below(upstream_count);
         if (tests[pt.test].count == 0)
-            pt = points[below(point_count)];
+            pt = draw_point();
         else
             pt.packet = below(tests[pt.test].count), pt.offset = -1, pt.length = -1;
     }
@@ -547,7 +588,7 @@ struct one_packet {
 
 static void draw_packet(struct one_packet *p)
 {
-    struct point pt = points[below(point_count)];
+    struct point pt = draw_point();
     const struct packet *pk = &tests[pt.test].packets[pt.packet];
     p->caplen = get32(pk->at + 20);
     p->len = get32(pk->at + 16);
@@ -724,13 +765,13 @@ static int first_difference(const char *cases, const char *expected, const char 
     return 0;
 }
 
-/* « generate --tests »: a line « number name expected-output » for each test of the corpus; « generate --test N »:
+/* « generate --tests »: a line « number name expected-output » for each test of upstream's; « generate --test N »:
  * test N's whole case on the standard output (bee/upstream-tests.sh). */
 static int list_tests(int which)
 {
     const uint8_t *p = bee_corpus + 8;
     load_corpus();
-    for (uint32_t t = 0; t < test_count; t++) {
+    for (uint32_t t = 0; t < upstream_count; t++) {
         uint32_t name = p[0] | p[1] << 8;
         const uint8_t *n = p + 2;
         uint32_t out = p[2 + name] | p[3 + name] << 8;
@@ -796,7 +837,11 @@ static int reach_all(const char *reference)
             if (errno != EINTR)
                 fail("no wait");
         if (!WIFEXITED(status) || WEXITSTATUS(status) != 0) {
-            fprintf(stderr, "generate: the reference failed on upstream test number %u (status %d)\n", t, status);
+            if (t < upstream_count)
+                fprintf(stderr, "generate: the reference failed on upstream test number %u (status %d)\n", t, status);
+            else
+                fprintf(stderr, "generate: the reference failed on packet %u of harness/corpus/found.bin (status %d)\n",
+                        t - upstream_count, status);
             return 2;
         }
     }
@@ -835,7 +880,7 @@ int main(int argc, char **argv)
     for (size_t i = 0; i < sizeof shapes / sizeof shapes[0]; i++)
         if (strcmp(shapes[i].unit, argv[1]) == 0)
             shape = &shapes[i];
-    if (point_count == 0)
+    if (upstream_points == 0)
         fail("no upstream test reaches this unit");
     made = calloc((size_t)count, sizeof *made);
     made_most = (uint32_t)count;

@@ -21,6 +21,9 @@ upstream's C prints, byte for byte:
   dissector is run against the Rust port, every time. The project's harness first proves itself on them: upstream's
   C, run through it, reproduces all 606 expected outputs exactly (`bee/upstream-tests.sh`; checked on every pull
   request).
+- **Packets found for what those tests leave out.** Upstream's tests run a part of each dissector only. A search guided
+  by coverage (`bee/search/`) wrote 1546 more packets that reach most of the lines they do not, and many more branches
+  and table entries; each is printed by the port and by the C, every time.
 - **Differential runs against the pure C build.** Two thousand cases drawn anew at each judgement: packets cut at each
   length from 0 to 47 bytes past the dissector's first one, packets with each of its first bytes set to each small
   value, and packets mutated from that byte on (flipped bits, edge values, packets and captures cut short, bytes
@@ -34,8 +37,8 @@ upstream's C prints, byte for byte:
 - **People still read**: what the judge accepts lands on the branch `hive`, one commit per dissector, credited to
   its author; `main` moves only once a maintainer has read it.
 
-What the judge does not prove: that a port is idiomatic, fast, or right on inputs neither upstream's tests nor the
-drawn cases reach. It proves sameness of output with upstream on what it runs, and safe Rust by construction.
+What the judge does not prove: that a port is idiomatic, fast, or right on inputs that none of these cases reaches. It
+proves sameness of output with upstream on what it runs, and safe Rust by construction.
 
 ## Layout
 
@@ -44,7 +47,7 @@ drawn cases reach. It proves sameness of output with upstream on what it runs, a
 | `upstream/` | tcpdump 4.99.7 (commit `1c950db`), unchanged but for its git and CI dot-files; its own licence |
 | `libpcap/` | libpcap 1.10.5's headers, unchanged; its own licence |
 | `port/<unit>.rs` | the Rust ports, one dissector each (`port/UNITS.md` says what a unit is) |
-| `harness/` | the hybrid build's driver, the Rust crate `nd` the ports use, each unit's glue, the generator of cases, the corpus of upstream's tests |
+| `harness/` | the hybrid build's driver, the Rust crate `nd` the ports use, each unit's glue, the generator of cases, the corpus of upstream's tests and the packets found |
 | `bee/` | the judge's build scripts and manifest, the sandbox, the checks |
 | `hive/` | the project's settings, charter and tasks for La Ruche |
 

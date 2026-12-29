@@ -1,5 +1,6 @@
 # The judge's side of every unit, on each pull request:
-#  1. the corpus (harness/corpus/) written again from upstream's tests with the system's libpcap, and the units' glue,
+#  1. the corpus of upstream's tests (harness/corpus/tests.bin, TESTS.md) written again with the system's libpcap (the
+#     packets found, found.bin, are kept, not written again: bee/README.md), and the units' glue,
 #     blanks and reach wrappers written again from harness/units.txt: both must be what the pull request holds;
 #  2. upstream's offline tests through the reference (upstream's C as the judge builds it): all must print exactly
 #     upstream's expected output;
