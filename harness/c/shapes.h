@@ -563,10 +563,11 @@ static void make_vqp(struct made_packet *m)
     m_udp_end(m);
 }
 
+/* One PDU. INNER: 1 for the one an error report is about, 2 for an error report that ends at an edge, 0 for any. */
 static void m_rpki_pdu(struct made_packet *m, int inner)
 {
     static const uint16_t types[] = {0, 1, 2, 3, 4, 6, 7, 8, 10, 10, 10};
-    uint32_t type = PICK(types, 256), at = m->n, body, total, ends[4];
+    uint32_t type = inner == 2 ? 10 : PICK(types, 256), at = m->n, body, total, ends[4];
     m8(m, chance(94) ? 0 : 1 + below(3));
     m8(m, type);
     m16(m, chance(80) ? below(9) : (uint32_t)next64());
@@ -576,12 +577,12 @@ static void m_rpki_pdu(struct made_packet *m, int inner)
         uint32_t where = m->n, length;
         m32(m, 0);
         ends[0] = m->n - at;
-        if (!inner && chance(75))
+        if (inner != 1 && chance(75))
             m_rpki_pdu(m, 1);
         ends[1] = m->n - at;
         length = m->n - where - 4;
         m_set16(m, where + 2, chance(90) ? length : length + below(40));
-        length = below(24);
+        length = inner == 2 && chance(50) ? 0 : below(24);   /* (a text of none: the one that shows a report cut in its length) */
         m32(m, chance(90) ? length : length + 1 + below(40));
         ends[2] = m->n - at;
         m_text(m, length);
@@ -589,7 +590,7 @@ static void m_rpki_pdu(struct made_packet *m, int inner)
         m_random(m, chance(88) ? body : below(30));
     ends[3] = m->n - at;
     total = chance(92) ? ends[3] : below(64);
-    if (type == 10 && chance(25)) {                         /* a report that says it ends where one of its fields does, or a byte beside */
+    if (type == 10 && (inner == 2 || chance(25))) {         /* a report that says it ends where one of its fields does, or a byte beside */
         total = ends[below(4)];
         total = total + below(3) - 1;
     }
@@ -607,6 +608,8 @@ static void make_rpki_rtr(struct made_packet *m)
     m32(m, (uint32_t)next64()); m32(m, (uint32_t)next64());
     m16(m, 0x5018); m16(m, (uint32_t)next64()); m16(m, 0); m16(m, 0);
     m->from = m->n;
+    if (chance(40))
+        m_rpki_pdu(m, 2);
     for (uint32_t i = 1 + below(5); i > 0; i--)
         m_rpki_pdu(m, 0);
     if (chance(10))
