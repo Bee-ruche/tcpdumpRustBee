@@ -566,7 +566,7 @@ static void make_vqp(struct made_packet *m)
 static void m_rpki_pdu(struct made_packet *m, int inner)
 {
     static const uint16_t types[] = {0, 1, 2, 3, 4, 6, 7, 8, 10, 10, 10};
-    uint32_t type = PICK(types, 256), at = m->n, body;
+    uint32_t type = PICK(types, 256), at = m->n, body, total, ends[4];
     m8(m, chance(94) ? 0 : 1 + below(3));
     m8(m, type);
     m16(m, chance(80) ? below(9) : (uint32_t)next64());
@@ -575,16 +575,25 @@ static void m_rpki_pdu(struct made_packet *m, int inner)
     if (type == 10) {                                       /* an error report: the PDU it is about, and a text */
         uint32_t where = m->n, length;
         m32(m, 0);
+        ends[0] = m->n - at;
         if (!inner && chance(75))
             m_rpki_pdu(m, 1);
+        ends[1] = m->n - at;
         length = m->n - where - 4;
         m_set16(m, where + 2, chance(90) ? length : length + below(40));
         length = below(24);
         m32(m, chance(90) ? length : length + 1 + below(40));
+        ends[2] = m->n - at;
         m_text(m, length);
     } else
         m_random(m, chance(88) ? body : below(30));
-    m_set16(m, at + 6, chance(92) ? m->n - at : below(64));
+    ends[3] = m->n - at;
+    total = chance(92) ? ends[3] : below(64);
+    if (type == 10 && chance(25)) {                         /* a report that says it ends where one of its fields does, or a byte beside */
+        total = ends[below(4)];
+        total = total + below(3) - 1;
+    }
+    m_set16(m, at + 6, total);
 }
 
 static void make_rpki_rtr(struct made_packet *m)
@@ -793,7 +802,8 @@ static void make_slow(struct made_packet *m)
 /* ------------------------------------------------------------------ CDP */
 
 /* One address: IPv4 by its NLPID, IPv6 by its LLC and SNAP header, or of another protocol, its lengths drawn. The first
- * two are told by every one of their fields: now and then one of them is another, and the address is of no known kind. */
+ * two are told by all their fields: now and then the type, the protocol or the address length is another one, and the
+ * address is of no known kind. */
 static void m_cdp_address(struct made_packet *m)
 {
     static const uint8_t ipv6[] = {0xaa, 0xaa, 0x03, 0x00, 0x00, 0x00, 0x86, 0xdd};
