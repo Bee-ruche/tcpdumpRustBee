@@ -40,6 +40,12 @@ upstream's C prints, byte for byte:
 What the judge does not prove: that a port is idiomatic, fast, or right on inputs that none of these cases reaches. It
 proves sameness of output with upstream on what it runs, and safe Rust by construction.
 
+## Where it stands (30 December 2026)
+
+**Sixteen dissectors are ported** (`port/`), of the 158 `print-*.c` files of tcpdump 4.99.7: dtp, hsrp, igrp, ipcomp,
+kerberos (`print-krb.c`), loopback, m3ua, msnlb, ripng, rpki_rtr, someip, ssh, syslog, timed, udld and vqp. Sixteen more
+are waiting as tasks (`hive/tasks.jsonl`). Until its port is accepted, a dissector runs as upstream's C.
+
 ## Layout
 
 | Path | What it is |
