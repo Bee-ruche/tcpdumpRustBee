@@ -89,7 +89,8 @@ Work for the hive on Bee-ruche/tcpdumpRustBee with me, one task now, on this mac
 
 ## Licence
 
-BSD-3-Clause, as tcpdump: `LICENSE`. `upstream/` is the Tcpdump Group's and the Regents of the University of
-California's, under its `upstream/LICENSE`; `libpcap/` and `harness/c/pcap_stubs.c` hold libpcap's code under its
-`libpcap/LICENSE`. A port is its author's own work, a port of the C file its task names; copying from other Rust
-packet parsers is not accepted.
+BSD-3-Clause, as tcpdump: `LICENSE`. It does not cover `upstream/` (tcpdump), which is the Tcpdump Group's and the Regents
+of the University of California's, nor `libpcap/` and the code copied from libpcap into `harness/c/pcap_stubs.c`: they keep
+their own copyright notices and licences, `upstream/LICENSE` and `libpcap/LICENSE`. The Rust ports in `port/` are derived
+from the C files of `upstream/` and keep those files' notices' conditions as well. A port is its author's
+own work, a port of the C file its task names; copying from other Rust packet parsers is not accepted.
