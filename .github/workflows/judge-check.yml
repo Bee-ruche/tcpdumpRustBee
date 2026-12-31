@@ -17,6 +17,16 @@
 # when a part is added or taken away. The check a merge waits for keeps its name, tip-itself: it passes only when
 # every part has.
 #
+# One case leaves the parts out: the pull request that carries main to hive, where its files are, to the byte, those the
+# pull request main took them from was checked on, whole (24 of the 55 runs of 20 to 30 December 2026 were such
+# repeats, on nine machines each). The job « already » asks GitHub, and leaves them out only when all of this is so:
+#  - this commit is main's merge of a pull request of this repository, and that pull request's branch held all of main
+#    as main was then: what the check read there, this file included, is what main holds now;
+#  - both have the same tree (git's name for all the files together);
+#  - that pull request's run of this workflow passed, and every one of its parts ran, against main (each part's name
+#    says the branch: a run against another branch reads that branch's own copy of this file), and passed.
+# No answer, or another, and every part runs, as on every pull request into main. So does a run asked for again by hand.
+#
 # The judge is Bee-ruche/hive's, at the commit .github/workflows/hive.yml runs: move both together (the check fails
 # when they differ). The project's code runs only in containers without network, but for the two images' own
 # recipes, which docker builds with network (the hive's judge image; bee/corpus/Dockerfile, the pull request's own
@@ -30,7 +40,47 @@ permissions:
   contents: read
 
 jobs:
+  already:
+    name: Whether main took these very files from a pull request checked whole
+    if: github.base_ref == 'hive' && github.head_ref == 'main' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: read
+      pull-requests: read
+    outputs:
+      passed: ${{ steps.asked.outputs.passed }}
+    steps:
+      - name: The pull request main took this commit from, and its run of this check
+        id: asked
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          here="repos/$GITHUB_REPOSITORY"
+          no() { echo "$1: every part runs"; exit 0; }
+          [ "$GITHUB_RUN_ATTEMPT" = 1 ] || no "asked for again by hand"
+          own="$(gh api "$here/actions/runs/$GITHUB_RUN_ID" --jq .workflow_id)" || no "this workflow's number is not read"
+          at="$(gh api "$here/commits/$HEAD" --jq '"\(.commit.tree.sha) \(.parents[0].sha)"')" || no "this commit is not read"
+          [[ "$at" =~ ^[0-9a-f]{40}\ [0-9a-f]{40}$ ]] || no "this commit's tree and parent are not read"
+          tree="${at% *}" main="${at#* }"
+          from="$(gh api "$here/commits/$HEAD/pulls" --jq '[.[] | select(.base.ref == "main" and .merged_at != null and .merge_commit_sha == env.HEAD and .head.repo.full_name == env.GITHUB_REPOSITORY) | .head.sha][0] // empty')" || no "the pull requests are not read"
+          [[ "$from" =~ ^[0-9a-f]{40}$ ]] || no "$HEAD is not main's merge of a pull request of this repository"
+          behind="$(gh api "$here/compare/$main...$from" --jq .behind_by)" || no "the two histories are not read"
+          [ "$behind" = 0 ] || no "$from did not hold all of main"
+          export own tree
+          run="$(gh api "$here/actions/runs?head_sha=$from&event=pull_request&status=success&per_page=100" --jq '[.workflow_runs[] | select((.workflow_id | tostring) == env.own and .conclusion == "success" and .head_commit.tree_id == env.tree) | .id][0] // empty')" || no "the runs are not read"
+          [[ "$run" =~ ^[0-9]+$ ]] || no "no run of this check passed on $from with the tree $tree"
+          parts="$(gh api "$here/actions/runs/$run/jobs?per_page=100" --jq '[.jobs[] | select(.name | startswith("part"))] | if length > 1 and all(.conclusion == "success" and (.name | endswith(") into main"))) then "all" else "some" end')" || no "the parts of the run $run are not read"
+          [ "$parts" = all ] || no "the run $run did not pass every part against main"
+          echo "passed=yes" >> "$GITHUB_OUTPUT"
+          echo "main took these files (tree $tree) from $from, checked whole in the run $run"
+
   part:
+    name: part (${{ matrix.part }}) into ${{ github.base_ref }}
+    needs: already
+    if: ${{ !cancelled() && needs.already.outputs.passed != 'yes' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     strategy:
@@ -191,15 +241,16 @@ jobs:
           EOF
 
   tip-itself:
-    needs: part
+    needs: [already, part]
     if: always()  # (a check that is skipped counts as passed: this one always runs, and says what the parts did)
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions: {}
     steps:
-      - name: Every part has passed
+      - name: Every part has passed, here or in the run « already » names
         env:
           PARTS: ${{ needs.part.result }}
+          ALREADY: ${{ needs.already.outputs.passed }}
         run: |
-          echo "the parts: $PARTS"
-          [ "$PARTS" = success ]
+          echo "the parts: $PARTS; the same files checked whole for main: ${ALREADY:-no}"
+          [ "$PARTS" = success ] || { [ "$PARTS" = skipped ] && [ "$ALREADY" = yes ]; }
