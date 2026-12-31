@@ -93,9 +93,8 @@ task for a unit the judge has no unit for.**
    Waiting for a helper of tcpdump that `nd` does not reach: `ntp` (its time format, `p_ntp_time`, in `ntp.c`), `ldp`
    (BGP's `decode_prefix4`), `lspping` (BGP's `bgp_vpn_rd_print`, and `p_ntp_time`), `dhcp6` (the DNS names of
    `fqdn_print`, in `print-domain.c`), `ahcp` (its time format), `zephyr`, and `cfm`, `forces`, `lisp` (`hex_print`).
-   For these last three the judge's author may find nothing to add: `nd`'s `print_unknown_data` calls `hex_print` on
-   the bytes captured, and a unit would only return its truncation after it where the length goes past them.
-   `rsvp` (1900 lines of C, numbers printed with `%.10g`) may not fit a unit's 65536 bytes: it needs a decision first.
+   `rsvp` waits for a decision: 85 KB of C, numbers printed with `%.10g`, tables of other files (`ethertype_values`,
+   `gmpls.c`, `af.c`) and `signature_verify`; its port may not fit a unit's 65536 bytes.
    `aodv` and `olsr` take an `int` as their fourth argument, `vrrp` three arguments more than `bp_len`: their C
    signatures may need new kinds in `harness/units.txt` (a pointer to a header struct, a return value).
 2. Dissectors that call other dissectors (`ether_print`, `ip_print`): a C call made from Rust must come back to Rust
