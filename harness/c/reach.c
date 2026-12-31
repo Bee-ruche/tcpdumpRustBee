@@ -282,3 +282,31 @@ void __wrap_arp_print(netdissect_options *ndo, const u_char *bp, u_int length, u
     reached("arp", ndo, bp, (long)length);
     __real_arp_print(ndo, bp, length, ttl);
 }
+
+void __real_whois_print(netdissect_options *ndo, const u_char *bp, u_int length);
+void __wrap_whois_print(netdissect_options *ndo, const u_char *bp, u_int length)
+{
+    reached("whois", ndo, bp, (long)length);
+    __real_whois_print(ndo, bp, length);
+}
+
+void __real_http_print(netdissect_options *ndo, const u_char *bp, u_int length);
+void __wrap_http_print(netdissect_options *ndo, const u_char *bp, u_int length)
+{
+    reached("http", ndo, bp, (long)length);
+    __real_http_print(ndo, bp, length);
+}
+
+void __real_bfd_print(netdissect_options *ndo, const u_char *bp, u_int length, u_int ttl);
+void __wrap_bfd_print(netdissect_options *ndo, const u_char *bp, u_int length, u_int ttl)
+{
+    reached("bfd", ndo, bp, (long)length);
+    __real_bfd_print(ndo, bp, length, ttl);
+}
+
+void __real_snmp_print(netdissect_options *ndo, const u_char *bp, u_int length);
+void __wrap_snmp_print(netdissect_options *ndo, const u_char *bp, u_int length)
+{
+    reached("snmp", ndo, bp, (long)length);
+    __real_snmp_print(ndo, bp, length);
+}

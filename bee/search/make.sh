@@ -59,8 +59,14 @@ printf '%s\n' "$@" | xargs -P "$jobs" -n 1 sh -c '
     set -eu
     file=$(awk -v u="$1" "\$1 == u { print \$2 }" "$src/harness/units.txt")
     base=$(basename "$file" .c)
-    cc -O0 -g -std=gnu99 -w $include -fsanitize-coverage=trace-pc,trace-cmp -c "$src/upstream/$file" -o "$work/$base.cov.o"
-    cc -no-pie -o "$out/bin/$1" "$work/search.o" "$work/data.o" "$work/$base.cov.o" $(ls "$work"/obj/*.o | grep -v "/$base\.o$") $wraps
+    # What the unit prints is in txtproto_print, of util-print.c, which the unit writes again: covered too.
+    case "$1" in whois|http) more=util-print ;; *) more=$base ;; esac
+    covered=""
+    for c in $(printf "%s\n" "$base" "$more" | sort -u); do
+        cc -O0 -g -std=gnu99 -w $include -fsanitize-coverage=trace-pc,trace-cmp -c "$src/upstream/$c.c" -o "$work/$1.$c.cov.o"
+        covered="$covered $work/$1.$c.cov.o"
+    done
+    cc -no-pie -o "$out/bin/$1" "$work/search.o" "$work/data.o" $covered $(ls "$work"/obj/*.o | grep -v "/$base\.o$" | grep -v "/$more\.o$") $wraps
     [ "$seconds" -eq 0 ] || "$out/bin/$1" "$1" "$seconds" "$out/pool/$1" > "$out/pool/$1.log" 2>&1 || cat "$out/pool/$1.log"
     BEE_ROOT="$out" "$out/bin/$1" --pick "$1" "$out/pool/$1" "$out/found/$1"
 ' sh
