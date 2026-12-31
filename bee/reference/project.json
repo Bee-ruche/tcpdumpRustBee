@@ -39,7 +39,11 @@
     "resp": {"files": ["port/resp.rs"], "blank": ["harness/blank/resp.rs"], "cases": 2000, "case_bytes": 32768, "answer_bytes": 32768, "refuses": false},
     "bootp": {"files": ["port/bootp.rs"], "blank": ["harness/blank/bootp.rs"], "cases": 2000, "case_bytes": 32768, "answer_bytes": 32768, "refuses": false},
     "lldp": {"files": ["port/lldp.rs"], "blank": ["harness/blank/lldp.rs"], "cases": 2000, "case_bytes": 32768, "answer_bytes": 32768, "refuses": false},
-    "arp": {"files": ["port/arp.rs"], "blank": ["harness/blank/arp.rs"], "cases": 2000, "case_bytes": 32768, "answer_bytes": 32768, "refuses": false}
+    "arp": {"files": ["port/arp.rs"], "blank": ["harness/blank/arp.rs"], "cases": 2000, "case_bytes": 32768, "answer_bytes": 32768, "refuses": false},
+    "whois": {"files": ["port/whois.rs"], "blank": ["harness/blank/whois.rs"], "cases": 2000, "case_bytes": 32768, "answer_bytes": 32768, "refuses": false},
+    "http": {"files": ["port/http.rs"], "blank": ["harness/blank/http.rs"], "cases": 2000, "case_bytes": 32768, "answer_bytes": 32768, "refuses": false},
+    "bfd": {"files": ["port/bfd.rs"], "blank": ["harness/blank/bfd.rs"], "cases": 2000, "case_bytes": 32768, "answer_bytes": 32768, "refuses": false},
+    "snmp": {"files": ["port/snmp.rs"], "blank": ["harness/blank/snmp.rs"], "cases": 2000, "case_bytes": 32768, "answer_bytes": 32768, "refuses": false}
   },
   "variants": 2,
   "runs": 2,

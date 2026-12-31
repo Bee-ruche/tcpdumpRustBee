@@ -42,3 +42,7 @@ resp      print-resp.c      resp_print      bp_len
 bootp     print-bootp.c     bootp_print     bp_len
 lldp      print-lldp.c      lldp_print      bp_len
 arp       print-arp.c       arp_print       bp_len_ttl
+whois     print-whois.c     whois_print     bp_len
+http      print-http.c      http_print      bp_len
+bfd       print-bfd.c       bfd_print       bp_len_ttl
+snmp      print-snmp.c      snmp_print      bp_len
