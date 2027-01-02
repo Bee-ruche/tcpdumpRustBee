@@ -46,3 +46,15 @@ whois     print-whois.c     whois_print     bp_len
 http      print-http.c      http_print      bp_len
 bfd       print-bfd.c       bfd_print       bp_len_ttl
 snmp      print-snmp.c      snmp_print      bp_len
+ahcp      print-ahcp.c      ahcp_print      bp_len
+aodv      print-aodv.c      aodv_print      bp_len_ttl
+cfm       print-cfm.c       cfm_print       bp_len
+dhcp6     print-dhcp6.c     dhcp6_print     bp_len
+forces    print-forces.c    forces_print    bp_len
+hncp      print-hncp.c      hncp_print      bp_len
+ldp       print-ldp.c       ldp_print       bp_len
+lisp      print-lisp.c      lisp_print      bp_len
+lspping   print-lspping.c   lspping_print   bp_len
+ntp       print-ntp.c       ntp_print       bp_len
+olsr      print-olsr.c      olsr_print      bp_len_ttl
+zephyr    print-zephyr.c    zephyr_print    bp_len

@@ -19,7 +19,8 @@ A unit's file defines one public function, `print`, whose signature follows the 
 | `bp_len_ttl` | `void f(netdissect_options *ndo, const u_char *bp, u_int len, u_int ttl)` | `pub fn print(nd: &mut Nd, p: &Packet<'_>, length: u32, ttl: u32) -> R<()>` |
 
 The name `ttl` is the kind's, not always the C function's: for `tipc` and `arp` the fourth argument is what their C
-function calls `caplen`, and `ttl` holds that value.
+function calls `caplen`, for `bfd` the UDP port, for `aodv` and `olsr` a C `int` that is not 0 when the packet came over
+IPv6, and `ttl` holds that value.
 
 It uses the crate `nd` (`harness/rust/nd.rs`, read it whole: it is short), `core` and `alloc`: the unit is a crate
 of its own, `no_std` (no files, network, processes, threads or clock), so `String`, `Vec` and `format!` are

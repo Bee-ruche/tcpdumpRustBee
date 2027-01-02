@@ -70,13 +70,15 @@ A unit accepted by the judge: a task asks one unit, with the option `unit` namin
 
 ## The judge decides what can be a task
 
-The judge checks only the units it has (`bee/reference/project.json`, under `units`). On 31 December 2026 it checks
-forty-one. Their values of the option `unit`, word for word: `msnlb`, `timed`, `dtp`, `hsrp`, `loopback`, `someip`,
+The judge checks only the units it has (`bee/reference/project.json`, under `units`). On 2 January 2027 it checks
+fifty-three. Their values of the option `unit`, word for word: `msnlb`, `timed`, `dtp`, `hsrp`, `loopback`, `someip`,
 `syslog`, `udld`, `vqp`, `ripng`, `ssh`, `igrp` (since 4 December), `ipcomp`, `tftp`, `kerberos` (the file
 `print-krb.c`, whose protocol tcpdump names « kerberos »), `dvmrp`, `m3ua`, `rpki_rtr` (the file `print-rpki-rtr.c`),
 `vtp`, `aoe`, `rip`, `wb`, `cdp`, `stp`, and in a second step `eigrp`, `lwres`, `ptp`, `slow`, `babel`, `sflow`, `lmp`,
 `pptp` (since 9 December), in a third step `tipc`, `resp`, `arp`, `bootp`, `lldp` (since 22
-December), and in a fourth step `whois`, `http`, `bfd`, `snmp` (since 31 December). A unit's value is the protocol's name its C file gives
+December), in a fourth step `whois`, `http`, `bfd`, `snmp` (since 31 December), and in a fifth
+step `ahcp`, `aodv`, `cfm`, `dhcp6`, `forces`, `hncp`, `ldp`, `lisp`, `lspping`, `ntp`, `olsr`,
+`zephyr` (since 2 January 2027). A unit's value is the protocol's name its C file gives
 tcpdump (`ndo->ndo_protocol`), which the glue sets as the C does. When the judge learns a new unit, its author adds the unit's value
 to this list, word for word. A value listed here that no task names yet is one the cutter may write a task for, on the
 file `port/<unit>.rs`.
@@ -90,13 +92,13 @@ task for a unit the judge has no unit for.**
 
 1. The other dissectors that call no other dissector, each once upstream's tests reach it, smallest first. Reached by no
    upstream test, on 31 December 2026: `ftp`, `smtp`, `rtsp`, `sip`, `beep`, `carp`, `egp`, `mobile`, `mpcp`, `cnfp`.
-   Waiting for a helper of tcpdump that `nd` does not reach: `ntp` (its time format, `p_ntp_time`, in `ntp.c`), `ldp`
-   (BGP's `decode_prefix4`), `lspping` (BGP's `bgp_vpn_rd_print`, and `p_ntp_time`), `dhcp6` (the DNS names of
-   `fqdn_print`, in `print-domain.c`), `ahcp` (its time format), `zephyr`, and `cfm`, `forces`, `lisp` (`hex_print`).
+   A helper of tcpdump that `nd` does not reach holds no unit back: the unit writes it again, and its task names it (as
+   `txtproto_print` for `whois` and `http`, `p_ntp_time` for `ntp`, `fqdn_print` for `dhcp6`).
+   `eap`, `domain`, `zeromq` and `decnet` wait for a unit of more than one function: other files call two or more of each.
    `rsvp` waits for a decision: 85 KB of C, numbers printed with `%.10g`, tables of other files (`ethertype_values`,
    `gmpls.c`, `af.c`) and `signature_verify`; its port may not fit a unit's 65536 bytes.
-   `aodv` and `olsr` take an `int` as their fourth argument, `vrrp` three arguments more than `bp_len`: their C
-   signatures may need new kinds in `harness/units.txt` (a pointer to a header struct, a return value).
+   `vrrp` takes three arguments more than `bp_len`: its C signature may need a new kind in `harness/units.txt` (a pointer
+   to a header struct). `aodv` and `olsr` are of the kind `bp_len_ttl`: their fourth argument, an `int`, says IPv6 or not.
 2. Dissectors that call other dissectors (`ether_print`, `ip_print`): a C call made from Rust must come back to Rust
    even when the callee truncates, which needs a trampoline in `harness/c/shim.c` (setjmp around the call) before
    any such unit; the judge's author writes it first. `igmp` (DVMRP and PIMv1), `ipx` (EIGRP and IPX NetBIOS),

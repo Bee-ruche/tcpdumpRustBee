@@ -310,3 +310,87 @@ void __wrap_snmp_print(netdissect_options *ndo, const u_char *bp, u_int length)
     reached("snmp", ndo, bp, (long)length);
     __real_snmp_print(ndo, bp, length);
 }
+
+void __real_ahcp_print(netdissect_options *ndo, const u_char *bp, u_int length);
+void __wrap_ahcp_print(netdissect_options *ndo, const u_char *bp, u_int length)
+{
+    reached("ahcp", ndo, bp, (long)length);
+    __real_ahcp_print(ndo, bp, length);
+}
+
+void __real_aodv_print(netdissect_options *ndo, const u_char *bp, u_int length, u_int ttl);
+void __wrap_aodv_print(netdissect_options *ndo, const u_char *bp, u_int length, u_int ttl)
+{
+    reached("aodv", ndo, bp, (long)length);
+    __real_aodv_print(ndo, bp, length, ttl);
+}
+
+void __real_cfm_print(netdissect_options *ndo, const u_char *bp, u_int length);
+void __wrap_cfm_print(netdissect_options *ndo, const u_char *bp, u_int length)
+{
+    reached("cfm", ndo, bp, (long)length);
+    __real_cfm_print(ndo, bp, length);
+}
+
+void __real_dhcp6_print(netdissect_options *ndo, const u_char *bp, u_int length);
+void __wrap_dhcp6_print(netdissect_options *ndo, const u_char *bp, u_int length)
+{
+    reached("dhcp6", ndo, bp, (long)length);
+    __real_dhcp6_print(ndo, bp, length);
+}
+
+void __real_forces_print(netdissect_options *ndo, const u_char *bp, u_int length);
+void __wrap_forces_print(netdissect_options *ndo, const u_char *bp, u_int length)
+{
+    reached("forces", ndo, bp, (long)length);
+    __real_forces_print(ndo, bp, length);
+}
+
+void __real_hncp_print(netdissect_options *ndo, const u_char *bp, u_int length);
+void __wrap_hncp_print(netdissect_options *ndo, const u_char *bp, u_int length)
+{
+    reached("hncp", ndo, bp, (long)length);
+    __real_hncp_print(ndo, bp, length);
+}
+
+void __real_ldp_print(netdissect_options *ndo, const u_char *bp, u_int length);
+void __wrap_ldp_print(netdissect_options *ndo, const u_char *bp, u_int length)
+{
+    reached("ldp", ndo, bp, (long)length);
+    __real_ldp_print(ndo, bp, length);
+}
+
+void __real_lisp_print(netdissect_options *ndo, const u_char *bp, u_int length);
+void __wrap_lisp_print(netdissect_options *ndo, const u_char *bp, u_int length)
+{
+    reached("lisp", ndo, bp, (long)length);
+    __real_lisp_print(ndo, bp, length);
+}
+
+void __real_lspping_print(netdissect_options *ndo, const u_char *bp, u_int length);
+void __wrap_lspping_print(netdissect_options *ndo, const u_char *bp, u_int length)
+{
+    reached("lspping", ndo, bp, (long)length);
+    __real_lspping_print(ndo, bp, length);
+}
+
+void __real_ntp_print(netdissect_options *ndo, const u_char *bp, u_int length);
+void __wrap_ntp_print(netdissect_options *ndo, const u_char *bp, u_int length)
+{
+    reached("ntp", ndo, bp, (long)length);
+    __real_ntp_print(ndo, bp, length);
+}
+
+void __real_olsr_print(netdissect_options *ndo, const u_char *bp, u_int length, u_int ttl);
+void __wrap_olsr_print(netdissect_options *ndo, const u_char *bp, u_int length, u_int ttl)
+{
+    reached("olsr", ndo, bp, (long)length);
+    __real_olsr_print(ndo, bp, length, ttl);
+}
+
+void __real_zephyr_print(netdissect_options *ndo, const u_char *bp, u_int length);
+void __wrap_zephyr_print(netdissect_options *ndo, const u_char *bp, u_int length)
+{
+    reached("zephyr", ndo, bp, (long)length);
+    __real_zephyr_print(ndo, bp, length);
+}
