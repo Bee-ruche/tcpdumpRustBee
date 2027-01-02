@@ -22,7 +22,7 @@ upstream's C prints, byte for byte:
   C, run through it, reproduces all 606 expected outputs exactly (`bee/upstream-tests.sh`; checked on every pull
   request).
 - **Packets found for what those tests leave out.** Upstream's tests run a part of each dissector only. A search guided
-  by coverage (`bee/search/`) wrote 1546 more packets that reach most of the lines they do not, and many more branches
+  by coverage (`bee/search/`) wrote 1726 more packets that reach most of the lines they do not, and many more branches
   and table entries; each is printed by the port and by the C, every time.
 - **Differential runs against the pure C build.** Two thousand cases drawn anew at each judgement: packets cut at each
   length from 0 to 47 bytes past the dissector's first one, packets with each of its first bytes set to each small
@@ -40,11 +40,22 @@ upstream's C prints, byte for byte:
 What the judge does not prove: that a port is idiomatic, fast, or right on inputs that none of these cases reaches. It
 proves sameness of output with upstream on what it runs, and safe Rust by construction.
 
-## Where it stands (30 December 2026)
+## Where it stands (2 January 2027)
 
-**Sixteen dissectors are ported** (`port/`), of the 158 `print-*.c` files of tcpdump 4.99.7: dtp, hsrp, igrp, ipcomp,
-kerberos (`print-krb.c`), loopback, m3ua, msnlb, ripng, rpki_rtr, someip, ssh, syslog, timed, udld and vqp. Sixteen more
-are waiting as tasks (`hive/tasks.jsonl`). Until its port is accepted, a dissector runs as upstream's C.
+| | Dissectors | Which |
+| --- | --- | --- |
+| **Published** on `main` | 16 | dtp, hsrp, igrp, ipcomp, kerberos (`print-krb.c`), loopback, m3ua, msnlb, ripng, rpki_rtr, someip, ssh, syslog, timed, udld, vqp |
+| **Accepted by the judge**, on the branch [`hive`](https://github.com/Bee-ruche/tcpdumpRustBee/tree/hive/port), not yet on `main` | 21 | aoe, arp, babel, bootp, cdp, dvmrp, eigrp, lldp, lmp, lwres, pptp, ptp, resp, rip, sflow, slow, stp, tftp, tipc, vtp, wb |
+| **Open tasks** (`hive/tasks.jsonl`) | 4 | bfd, http, snmp, whois |
+
+That is 37 dissectors accepted, of the 158 `print-*.c` files of tcpdump 4.99.7. The 21 wait for the check that comes
+before each publication; until then, eight of them are two-line placeholders in `port/` on `main`, and the others have
+no file there. Where a branch holds no port of a dissector, upstream's C runs. The judge knows no other dissector yet:
+`hive/charter.md` says which could come next, and what each waits for.
+
+All 37 came from one account, the founder's, between 7 and 31 December 2026: no other volunteer has taken part yet.
+Each acceptance is a line of the project's public
+[ledger](https://github.com/Bee-ruche/tcpdumpRustBee/blob/hive-state/ledger.jsonl).
 
 ## Layout
 
