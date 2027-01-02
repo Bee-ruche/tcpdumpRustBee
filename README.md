@@ -50,8 +50,9 @@ proves sameness of output with upstream on what it runs, and safe Rust by constr
 
 That is 37 dissectors accepted, of the 158 `print-*.c` files of tcpdump 4.99.7. The 21 wait for the check that comes
 before each publication; until then, eight of them are two-line placeholders in `port/` on `main`, and the others have
-no file there. Where a branch holds no port of a dissector, upstream's C runs. The judge knows no other dissector yet:
-`hive/charter.md` says which could come next, and what each waits for.
+no file there. Where a branch holds no port of a dissector, upstream's C runs. The judge knows twelve
+more, whose tasks are still to come: ahcp, aodv, cfm, dhcp6, forces, hncp, ldp, lisp, lspping, ntp, olsr and zephyr.
+`hive/charter.md` says which could follow, and what each waits for.
 
 All 37 came from one account, the founder's, between 7 and 31 December 2026: no other volunteer has taken part yet.
 Each acceptance is a line of the project's public

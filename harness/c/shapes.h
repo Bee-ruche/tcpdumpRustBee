@@ -1337,6 +1337,232 @@ static void make_loopback(struct made_packet *m)
     }
 }
 
+/* ------------------------------------------------------------------ Zephyr: fields of text, each ended by a NUL */
+
+static void m_zfield(struct made_packet *m, const char *text)
+{
+    while (*text)
+        m8(m, (uint8_t)*text++);
+    m8(m, 0);
+}
+#define ZFIELD(list) m_zfield(m, list[below((uint32_t)(sizeof list / sizeof list[0]))])
+
+/* A number as Zephyr writes it, in base 16: with 0x or not, now and then with a sign, blanks, other characters, or none. */
+static void m_znumber(struct made_packet *m, uint32_t v)
+{
+    static const char *starts[] = {"0x", "0x", "0x", "0x", "0X", "", "", " ", "-", "+0x", "\t-0x"};
+    static const char *odd[] = {"", "x", "0x", "-", "FFFFFFFFFFFFFFFFFFFF", "-FFFFFFFFFFFFFFFFFFFF", "100000005", "5 ", "5g"};
+    char text[32];
+    if (chance(8)) {
+        ZFIELD(odd);
+        return;
+    }
+    const char *start = starts[chance(75) ? 0 : below(sizeof starts / sizeof starts[0])];
+    snprintf(text, sizeof text, chance(50) ? "%s%08X" : "%s%x", start, v);
+    m_zfield(m, text);
+}
+
+/* A field of a text no table holds: short, empty, in capitals, or now and then longer than the printer's 256 bytes. */
+static void m_ztext(struct made_packet *m)
+{
+    for (uint32_t i = chance(20) ? 0 : chance(6) ? 240 + below(40) : 1 + below(12); i > 0; i--)
+        m8(m, chance(50) ? 'A' + below(26) : chance(95) ? 33 + below(94) : 1 + below(255));
+    m8(m, 0);
+}
+
+/* A notice whose class, instance and opcode are those the printer names, in agreement most of the time. */
+static void make_zephyr(struct made_packet *m)
+{
+    static const char *versions[] = {"ZEPH0.2", "ZEPH0.2", "ZEPH0.2", "ZEPH0.2", "ZEPH0.2", "ZEPH0.2", "ZEPH0.2", "ZEPH0.21",
+                                     "ZEPH0.1", "ZEPH", "ZEPI0.2", "ZEP"};
+    static const char *classes[] = {"USER_LOCATE", "ZEPHYR_ADMIN", "ZEPHYR_CTL", "ZEPHYR_CTL", "ZEPHYR_CTL", "ZEPHYR_CTL",
+                                    "HM_CTL", "HM_STAT", "WG_CTL", "LOGIN", "LOGIN", "MESSAGE"};
+    static const char *located[] = {"USER_HIDE", "USER_UNHIDE", "LOCATE"};
+    static const char *instances[] = {"CLIENT", "CLIENT", "CLIENT", "HM", "REALM", "REALM", "SERVER"};
+    static const char *client[] = {"SUBSCRIBE", "SUBSCRIBE", "SUBSCRIBE_NODEFS", "UNSUBSCRIBE", "GIMME", "GIMMEDEFS", "CLEARSUB", "Other"};
+    static const char *realm[] = {"ADD_SUBSCRIBE", "REQ_SUBSCRIBE", "RLM_SUBSCRIBE", "RLM_UNSUBSCRIBE", "OTHER"};
+    static const char *login[] = {"USER_FLUSH", "NONE", "OPSTAFF", "REALM-VISIBLE", "REALM-ANNOUNCED", "NET-VISIBLE", "NET-ANNOUNCED", "OTHER"};
+    static const char *acks[] = {"SENT", "SENT", "LOST", "Not Sent", ""};
+    uint32_t kind = chance(90) ? below(9) : below(300);
+    const char *class = classes[below(sizeof classes / sizeof classes[0])];
+    int from_server = chance(50);
+    m_udp(m, from_server ? 2103 : 2104, from_server ? 2104 : 2103);
+    ZFIELD(versions);
+    m_znumber(m, chance(80) ? 17 : below(40));
+    m_znumber(m, kind);
+    m_ztext(m);                                        /* the notice's identifier */
+    for (int i = 0; i < 3; i++)                             /* port, authentication, its length */
+        m_znumber(m, below(65536));
+    m_ztext(m);
+    if (chance(12))
+        m_ztext(m);
+    else
+        m_zfield(m, class);
+    if (class[0] == 'Z' && class[7] == 'C') {               /* ZEPHYR_CTL: the instance says which opcodes follow */
+        const char *instance = instances[below(sizeof instances / sizeof instances[0])];
+        m_zfield(m, instance);
+        if (instance[0] == 'C')
+            ZFIELD(client);
+        else if (instance[0] == 'R')
+            ZFIELD(realm);
+        else
+            m_ztext(m);
+    } else if (class[0] == 'H' && class[3] == 'S') {
+        m_zfield(m, chance(80) ? "HMST_CLIENT" : "HMST_OTHER");
+        m_zfield(m, chance(80) ? "GIMMESTATS" : "OTHER");
+    } else {
+        m_ztext(m);
+        if (class[0] == 'U')
+            ZFIELD(located);
+        else if (class[0] == 'L')
+            ZFIELD(login);
+        else
+            m_ztext(m);
+    }
+    m_ztext(m); m_ztext(m); m_ztext(m);      /* sender, recipient, format */
+    m_znumber(m, (uint32_t)next64()); m_znumber(m, (uint32_t)next64());
+    m_ztext(m);
+    if (kind == 5 && chance(90))                            /* an acknowledgement's word */
+        ZFIELD(acks);
+    for (uint32_t i = chance(80) ? 3 : below(4); i > 0; i--) /* a subscription: class, instance, recipient */
+        m_ztext(m);
+    m_udp_end(m);
+}
+
+/* ------------------------------------------------------------------ AODV, over IPv4 and over IPv6 */
+
+/* An extension: a hello interval, of four bytes as it should or not, or a type the printer does not know; now and then cut. */
+static void m_aodv_extension(struct made_packet *m)
+{
+    uint32_t n = chance(75) ? 4 : below(9);
+    m8(m, chance(80) ? 1 : (uint32_t)next64());
+    m8(m, chance(85) ? n : below(9));
+    m_random(m, chance(85) ? n : below(n + 1));
+}
+
+/* Upstream's tests have no AODV over IPv6, whose messages the printer reads with other structures. */
+static void make_aodv(struct made_packet *m)
+{
+    static const uint16_t types[] = {1, 1, 2, 2, 3, 3, 4, 16, 17, 18, 19};
+    int six = chance(60);
+    uint32_t type = PICK(types, 256), wide = six || type >= 16 ? 16 : 4, udp, items;
+    if (six) {
+        m_ethernet(m, 0x86dd);
+        m32(m, 0x60000000); m16(m, 0); m8(m, 17); m8(m, 1 + below(255));
+        m_random(m, 32);
+        udp = m->n;
+        m16(m, 654); m16(m, 654); m16(m, 0); m16(m, 0);
+        m->from = m->n;
+    } else {
+        m_udp(m, 654, 654);
+        udp = m->n - 8;
+    }
+    m8(m, type);
+    switch (type) {
+    case 1: case 16:                                        /* a route request: flags, hops, identifier, two addresses */
+        m_random(m, chance(92) ? 15 + 2 * wide : below(15 + 2 * wide));
+        break;
+    case 2: case 17:                                        /* a route reply */
+        m_random(m, chance(92) ? 11 + 2 * wide : below(11 + 2 * wide));
+        break;
+    case 3: case 18:                                        /* a route error: a count, and that many destinations */
+        items = below(5);
+        m_random(m, 2);
+        m8(m, chance(85) ? items : below(8));
+        m_random(m, items * (wide + 4));
+        if (chance(15))
+            m_random(m, below(wide + 4));
+        break;
+    default:
+        m_random(m, below(6));
+    }
+    if (type != 3 && type != 18 && chance(60))
+        m_aodv_extension(m);
+    if (six) {
+        m_set16(m, 18, m->n - 54);
+        m_set16(m, udp + 4, m->n - udp);
+    } else
+        m_udp_end(m);
+    if (chance(10))                                         /* a UDP length that ends before the message does */
+        m_set16(m, udp + 4, 8 + below(m->n - udp - 7));
+}
+
+/* ------------------------------------------------------------------ ForCES, over SCTP */
+
+/* A TLV: its type, its length with the header, now and then another; m_tlv_end() sets it and pads to four bytes. */
+static uint32_t m_tlv(struct made_packet *m, uint32_t type)
+{
+    m16(m, chance(96) ? type : (uint32_t)next64()); m16(m, 0);
+    return m->n - 4;
+}
+
+static void m_tlv_end(struct made_packet *m, uint32_t at)
+{
+    uint32_t length = m->n - at;
+    m_set16(m, at + 2, chance(95) ? length : chance(60) ? below(length + 8) : (uint32_t)next64());
+    while ((m->n - at) % 4 != 0)
+        m8(m, 0);
+}
+
+static void m_forces_path(struct made_packet *m, int depth)
+{
+    static const uint16_t inner[] = {0x0110, 0x0112, 0x0113, 0x0114, 0x0114, 0x0114, 0x0114};
+    uint32_t at = m_tlv(m, 0x0110), ids = below(4), flags = chance(70) ? 0 : chance(50) ? 0x8000 : 0x4000, type, data;
+    m16(m, flags); m16(m, chance(94) ? ids : below(9));
+    for (uint32_t i = 0; i < ids; i++)
+        m32(m, chance(70) ? 1 + below(9) : (uint32_t)next64());
+    if (flags == 0x8000) {                                  /* a key: its identifier and a full-data TLV */
+        data = m_tlv(m, 0x0111);
+        m32(m, 1 + below(9));
+        type = m_tlv(m, 0x0112); m_random(m, 4 * below(4)); m_tlv_end(m, type);
+        m_tlv_end(m, data);
+    } else if (flags == 0x4000) {                           /* a table's range */
+        data = m_tlv(m, 0x0117); m32(m, below(9)); m32(m, below(99)); m_tlv_end(m, data);
+    }
+    type = PICK(inner, 65536);
+    if (type == 0x0110 && depth < 3)
+        m_forces_path(m, depth + 1);
+    else {
+        data = m_tlv(m, type == 0x0110 ? 0x0114 : type);
+        if (type == 0x0112 || type == 0x0113)
+            m_random(m, 1 + below(16));
+        else {                                              /* a result: its code, three bytes reserved */
+            m8(m, chance(70) ? below(0x1a) : (uint32_t)next64());
+            m_random(m, chance(92) ? 3 : below(8));
+        }
+        m_tlv_end(m, data);
+    }
+    m_tlv_end(m, at);
+}
+
+/* A message on an LFB and one or two operations. No packet of upstream's tests has the response to a commit (13). */
+static void make_forces(struct made_packet *m)
+{
+    static const uint8_t toms[] = {3, 4, 5, 0x13, 0x13, 0x13, 0x14};
+    static const uint8_t ops[][4] = {{1, 2, 5, 12}, {7, 8, 7, 8}, {11, 11, 11, 11}, {3, 4, 6, 13}, {13, 13, 13, 13}, {3, 13, 13, 6},
+                                     {9, 10, 9, 10}};
+    uint32_t kind = below(7), chunk, head, lfb, op;
+    m_ip(m, 132);
+    m16(m, 6704 + below(3)); m16(m, 1024 + below(60000)); m32(m, (uint32_t)next64()); m32(m, 0);
+    chunk = m->n;
+    m8(m, 0); m8(m, 3); m16(m, 0);
+    m32(m, (uint32_t)next64()); m16(m, below(8)); m16(m, below(99)); m32(m, 21 + below(3));
+    m->from = head = m->n;
+    m8(m, chance(90) ? 0x10 : (uint32_t)next64()); m8(m, toms[kind]); m16(m, 0);
+    m_random(m, 20);
+    lfb = m_tlv(m, 0x1000);
+    m32(m, chance(80) ? 1 + below(2) : (uint32_t)next64()); m32(m, 1 + below(3));
+    for (uint32_t i = 1 + below(2); i > 0; i--) {
+        op = m_tlv(m, ops[kind][below(4)]);
+        m_forces_path(m, 0);
+        m_tlv_end(m, op);
+    }
+    m_tlv_end(m, lfb);
+    m_set16(m, head + 2, chance(96) ? (m->n - head) / 4 : below(64));
+    m_set16(m, chunk + 2, m->n - chunk);
+    m_ip_end(m);
+}
+
 /* ------------------------------------------------------------------ the units that have a shape */
 
 struct shape { const char *unit; void (*make)(struct made_packet *); };
@@ -1364,4 +1590,7 @@ static const struct shape shapes[] = {
     {"hsrp", make_hsrp},
     {"kerberos", make_kerberos},
     {"loopback", make_loopback},
+    {"zephyr", make_zephyr},
+    {"aodv", make_aodv},
+    {"forces", make_forces},
 };
